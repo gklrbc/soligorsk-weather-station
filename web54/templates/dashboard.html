@@ -53,7 +53,22 @@
   <div class="stat">
     <div class="stat-label">Активность</div>
     <div class="stat-value">{{ active_1h }}</div>
-    <div class="stat-sub">человек за последний час</div>
+    <div class="stat-sub">человек за последний час · за 24ч: {{ active_24h }}</div>
+  </div>
+  <div class="stat">
+    <div class="stat-label">События за час</div>
+    <div class="stat-value">{{ events_1h }}</div>
+    <div class="stat-sub">сообщений боту</div>
+  </div>
+  <div class="stat">
+    <div class="stat-label">События за 24ч</div>
+    <div class="stat-value">{{ events_24h }}</div>
+    <div class="stat-sub">за последние сутки</div>
+  </div>
+  <div class="stat">
+    <div class="stat-label">Аптайм бота</div>
+    <div class="stat-value">{{ uptime }}</div>
+    <div class="stat-sub">запущен {{ bot_started }}</div>
   </div>
   <div class="stat">
     <div class="stat-label">Отказы /update</div>

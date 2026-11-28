@@ -2463,6 +2463,17 @@ def admin_index():
         f"SELECT COUNT(*) FROM users WHERE last_active IS NOT NULL AND last_active != '' "
         f"AND datetime(last_active) > datetime('now', '{TIMEZONE_OFFSET}', '-1 hour')",
         fetch_one=True)
+    active_24h = _db_query_sync(
+        f"SELECT COUNT(*) FROM users WHERE last_active IS NOT NULL AND last_active != '' "
+        f"AND datetime(last_active) > datetime('now', '{TIMEZONE_OFFSET}', '-1 day')",
+        fetch_one=True)
+    # События юзеров (user_events.ts тоже в локальном времени)
+    events_1h = _db_query_sync(
+        f"SELECT COUNT(*) FROM user_events "
+        f"WHERE ts > datetime('now', '{TIMEZONE_OFFSET}', '-1 hour')", fetch_one=True)
+    events_24h = _db_query_sync(
+        f"SELECT COUNT(*) FROM user_events "
+        f"WHERE ts > datetime('now', '{TIMEZONE_OFFSET}', '-1 day')", fetch_one=True)
     now = time.time()
     # Дельта «наша − официальная»: среднее за час против последнего эталона
     ref_delta = None
@@ -2504,6 +2515,9 @@ def admin_index():
         sensor_24h=(s24h[0] if s24h else 0),
         users_blocked=(blocked[0] if blocked else 0),
         active_1h=(active_1h[0] if active_1h else 0),
+        active_24h=(active_24h[0] if active_24h else 0),
+        events_1h=(events_1h[0] if events_1h else 0),
+        events_24h=(events_24h[0] if events_24h else 0),
         db_size_mb=round(os.path.getsize(DB_NAME) / 1048576, 2) if os.path.exists(DB_NAME) else 0.0,
         rejects_24h=len([s for s in reject_stamps if now - s <= 24 * 3600]),
         s24=_period_stats(1), s7=_period_stats(7), s30=_period_stats(30),
