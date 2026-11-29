@@ -122,6 +122,11 @@ CHART_TTL_BY_MODE = {
     'daily': 120, 'pres24': 120, 'forecast': 600,
     'ref': 600, 'dew': 1800, 'weekly': 1800, 'monthly': 3600,
 }
+# Фоновый прогрев: раз в цикл перерисовываем всё, что истекло/инвалидировано,
+# чтобы кэш графиков никогда не был холодным
+PRERENDER_INTERVAL_S = 60
+PRERENDER_MODES = ('daily', 'pres24', 'forecast', 'ref', 'dew',
+                   'weekly', 'monthly')
 WEB_PORT = 8080
 WEB_ADMIN_PATH = "/admin"
 
@@ -143,8 +148,10 @@ def lan_ip() -> str:
 
 # Сверка с официальной погодой (Open-Meteo, без ключа): тянем почасовую
 # температуру за 7 дней, пишем в ref_checks, рисуем график и дельту в админке
-# Часовые данные за 7 дней (сверка) и прогноз на 2 суток (график «Прогноз 24ч»);
-# прогнозные часы пишутся в ref_checks так же, как фактические (UPSERT по ts)
+# Часовые данные за 7 дней (сверка) и прогноз на 2 суток (график «Прогноз 24ч»
+# и текстовый прогноз с осадками словами); прогнозные часы пишутся в ref_checks
+# так же, как фактические (UPSERT по ts). humidity/pressure/precipitation/
+# weathercode дописываются к hourly при загрузке (см. _fetch_ref_sync)
 OPEN_METEO_URL = (f"https://api.open-meteo.com/v1/forecast?latitude={CITY_LAT}&longitude={CITY_LON}"
                   "&hourly=temperature_2m&past_days=7&forecast_days=2&timezone=UTC")
 REF_FETCH_INTERVAL_S = 3600
@@ -480,9 +487,10 @@ def init_db_sync() -> None:
 def ensure_ref_columns(conn) -> None:
     """ref_checks мог быть создан старой версией без hum/pres — добавляем."""
     cols = [r[1] for r in conn.execute("PRAGMA table_info(ref_checks)")]
-    for col in ("hum", "pres"):
+    for col in ("hum", "pres", "precip", "wcode"):
         if col not in cols:
-            conn.execute(f"ALTER TABLE ref_checks ADD COLUMN {col} REAL")
+            decl = "INTEGER" if col == "wcode" else "REAL"
+            conn.execute(f"ALTER TABLE ref_checks ADD COLUMN {col} {decl}")
 
 
 _aiodb = None
@@ -881,6 +889,19 @@ async def esp_alert_watcher() -> None:
         await asyncio.sleep(0.1)
 
 
+async def chart_prerender_loop() -> None:
+    """Кэш графиков никогда не холодный: раз в PRERENDER_INTERVAL_S
+    перерисовываем всё, что истекло по TTL или инвалидировалось.
+    Пустые режимы (нет данных) пропускаются мгновенно."""
+    await asyncio.sleep(10)   # дать стартовать остальным watcher'ам
+    while True:
+        try:
+            schedule_prerender(list(PRERENDER_MODES))
+        except Exception:
+            logger.exception("Ошибка в chart_prerender_loop")
+        await asyncio.sleep(PRERENDER_INTERVAL_S)
+
+
 async def silence_watcher() -> None:
     global silence_flag
     while True:
@@ -1103,7 +1124,8 @@ def _fetch_ref_sync() -> Optional[list]:
     import urllib.request
     url = OPEN_METEO_URL.replace(
         'hourly=temperature_2m',
-        'hourly=temperature_2m,relative_humidity_2m,surface_pressure')
+        'hourly=temperature_2m,relative_humidity_2m,surface_pressure,'
+        'precipitation,weathercode')
     req = urllib.request.Request(url, headers={'User-Agent': 'soligorsk-meteo/1.0'})
     with urllib.request.urlopen(req, timeout=20) as resp:
         data = json.loads(resp.read().decode('utf-8'))
@@ -1112,8 +1134,10 @@ def _fetch_ref_sync() -> Optional[list]:
     temps = hourly.get('temperature_2m') or []
     hums = hourly.get('relative_humidity_2m') or []
     press = hourly.get('surface_pressure') or []
+    precip = hourly.get('precipitation') or []
+    wcodes = hourly.get('weathercode') or []
     out = []
-    for ts, tv, hv, pv in zip(times, temps, hums, press):
+    for i, (ts, tv, hv, pv) in enumerate(zip(times, temps, hums, press)):
         if tv is None:
             continue
         iso = ts.replace('T', ' ')
@@ -1121,7 +1145,11 @@ def _fetch_ref_sync() -> Optional[list]:
             iso += ':00'
         hum_v = round(float(hv), 1) if hv is not None else None
         pres_v = round(float(pv) * 760.0 / 1013.25, 1) if pv is not None else None
-        out.append((iso, round(float(tv), 2), hum_v, pres_v))
+        pr_v = (round(float(precip[i]), 2)
+                if i < len(precip) and precip[i] is not None else None)
+        wc_v = (int(wcodes[i])
+                if i < len(wcodes) and wcodes[i] is not None else None)
+        out.append((iso, round(float(tv), 2), hum_v, pres_v, pr_v, wc_v))
     return out or None
 
 
@@ -1137,8 +1165,10 @@ async def ref_watcher() -> None:
                     conn.execute("PRAGMA synchronous=NORMAL;")
                     conn.executemany(
                         "INSERT OR REPLACE INTO ref_checks "
-                        "(ts, ref, hum, pres, fetched_at) VALUES (?, ?, ?, ?, ?)",
-                        [(ts, tv, hv, pv, fetched_at) for ts, tv, hv, pv in rows])
+                        "(ts, ref, hum, pres, precip, wcode, fetched_at) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        [(ts, tv, hv, pv, pr_v, wc_v, fetched_at)
+                         for ts, tv, hv, pv, pr_v, wc_v in rows])
                     conn.execute("DELETE FROM ref_checks WHERE ts < datetime('now', '-30 days')")
                     conn.commit()
                 # om-графики (24ч/прогноз/сверка/точка росы) данные поменялись
@@ -1365,11 +1395,89 @@ async def weather_now_text() -> Optional[str]:
             f"{age_str}")
 
 
+def precip_word(mm_hour: float) -> str:
+    """Интенсивность осадков словами (по мм/час), без «мм/столбцов»."""
+    if mm_hour < 0.3:
+        return "слабая морось"
+    if mm_hour < 2.5:
+        return "слабый"
+    if mm_hour < 7.5:
+        return "умеренный"
+    return "сильный"
+
+
 async def forecast_text() -> str:
-    """NEW: локальный прогноз по своим данным, без внешних моделей."""
+    """Прогноз на 24 часа — ТОЛЬКО по Open-Meteo (будущие часы ref_checks).
+    Осадки словами: слабый/умеренный/сильный, без мм."""
     if TEST_MODE:
-        return ("🔮 **Прогноз (TEST)**\n➡️ Давление стабильно. "
-                "Без осадков, ночью до +2°C.")
+        return ("🔮 **Прогноз (TEST)**\n➡️ Днём до +4°C, вечером похолодает. "
+                "Без осадков.")
+
+    rows = await execute_query(
+        f"""SELECT datetime(ts, '{TIMEZONE_OFFSET}') AS tl,
+                   ref, precip, wcode
+            FROM ref_checks
+            WHERE ts > datetime('now') AND ts <= datetime('now', '+24 hours')
+              AND ref IS NOT NULL ORDER BY ts""", fetch=True)
+    if not rows:
+        # эталон Open-Meteo ещё не тянулся — локальная эвристика как запаска
+        return await _local_forecast_heuristics()
+
+    temps = [(r[0], r[1]) for r in rows]
+    t_min = min(temps, key=lambda x: x[1])
+    t_max = max(temps, key=lambda x: x[1])
+
+    def hour_word(tl: str) -> str:
+        h = int(tl[11:13])
+        if 6 <= h < 12:
+            return "утром"
+        if 12 <= h < 18:
+            return "днём"
+        if 18 <= h < 24:
+            return "вечером"
+        return "ночью"
+
+    lines = ["🔮 **Прогноз на 24 часа** (Open-Meteo):\n"]
+    lines.append(f"🌡 От {round(t_min[1], 1)}°C ({hour_word(t_min[0])}) "
+                 f"до {round(t_max[1], 1)}°C ({hour_word(t_max[0])}).")
+
+    # осадки: часы с precipitation > 0.05 мм — словами по интенсивности
+    wet = [(r[0], r[2], r[3]) for r in rows
+           if r[2] is not None and r[2] > 0.05]
+    if not wet:
+        lines.append("🌤 Осадков в ближайшие сутки не ожидается.")
+    else:
+        peak = max(wet, key=lambda w: w[1])
+        kinds = sorted({WMO_TEXT.get(c, "осадки").lower()
+                        for _, _, c in wet if c is not None}) or ["осадки"]
+        total = round(sum(w[1] for w in wet), 1)
+        # форма по температуре в час пика: ниже нуля — снег
+        peak_temp = next((r[1] for r in rows if r[0] == peak[0]), None)
+        if peak_temp is not None and peak_temp <= 0:
+            kind = "снег"
+        intensity = precip_word(peak[1])
+        when = hour_word(peak[0])
+        lines.append(f"🌧 Осадки ({', '.join(kinds)}): {intensity}, "
+                     f"пик {when} (~{peak[0][11:16]}). "
+                     f"Суммарно ~{total} мм.")
+
+    # тренд: первая половина окна против второй
+    half = max(1, len(temps) // 2)
+    first = sum(t for _, t in temps[:half]) / half
+    second = sum(t for _, t in temps[half:]) / (len(temps) - half)
+    diff = second - first
+    if diff >= 1:
+        lines.append(f"📈 К концу суток теплее примерно на {round(diff)}°.")
+    elif diff <= -1:
+        lines.append(f"📉 К концу суток холоднее примерно на {round(abs(diff))}°.")
+
+    sunrise, sunset = sun_times(_local_now().date())
+    lines.append(f"🌅 Восход: {sunrise} | 🌇 Закат: {sunset}")
+    return "\n".join(lines)
+
+
+async def _local_forecast_heuristics() -> str:
+    """Запаска: локальный прогноз по своим данным, если эталон не тянулся."""
     lines = ["🔮 **Локальный прогноз** (по данным станции, без внешних моделей):\n"]
     d = await _pressure_delta_3h()
     if d is None:
@@ -3124,7 +3232,8 @@ async def main() -> None:
     for coro in (silence_watcher(), sensor_error_watcher(), temp_jump_watcher(),
                  frost_watcher(), heat_watcher(), fog_watcher(),
                  daily_digest_loop(), weekly_digest_loop(),
-                 backup_loop(), esp_alert_watcher(), ref_watcher()):
+                 backup_loop(), esp_alert_watcher(), ref_watcher(),
+                 chart_prerender_loop()):
         asyncio.create_task(coro)
     await dp.start_polling(bot)
 
