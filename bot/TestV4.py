@@ -1576,8 +1576,14 @@ def _render_chart_locked(rows: List[Tuple], mode: str, label: str) -> Optional[b
         ax.spines['right'].set_visible(False)
 
     step = max(1, len(x) // 12)
-    ax.set_xticks(x[::step])
-    ax.set_xticklabels([labels[i] for i in x[::step]], rotation=45, ha='right', fontsize=9)
+    ticks = list(range(0, len(x), step))
+    if ticks and ticks[-1] != len(x) - 1:
+        # текущий час всегда подписан, иначе правый край кажется «отстающим»
+        if ticks[-1] == len(x) - 2:
+            ticks.pop()
+        ticks.append(len(x) - 1)
+    ax.set_xticks([x[i] for i in ticks])
+    ax.set_xticklabels([labels[i] for i in ticks], rotation=45, ha='right', fontsize=9)
     ax.tick_params(axis='x', colors=TXT)
     ax.tick_params(axis='y', colors=TXT, labelsize=9)
     ax.grid(True, color=GRID, linestyle=':', linewidth=0.8, alpha=0.8)
