@@ -771,7 +771,7 @@ def update():
                              (t, h, p))
             conn.commit()
         invalidate_chart_cache({'daily', 'pres24'})
-        schedule_prerender_daily()
+        schedule_prerender(['daily', 'pres24'])
         return "OK", 200
     except Exception as e:
         logger.error(f"Flask /update error: {e}")
@@ -833,7 +833,7 @@ def update_batch():
     logger.info("update_batch: вставлено %d, пропущено %d", inserted, skipped)
     if inserted:
         invalidate_chart_cache({'daily', 'pres24'})
-        schedule_prerender_daily()
+        schedule_prerender(['daily', 'pres24'])
     return json.dumps({"ok": True, "inserted": inserted, "skipped": skipped}), 200
 
 
@@ -1143,6 +1143,7 @@ async def ref_watcher() -> None:
                     conn.commit()
                 # om-графики (24ч/прогноз/сверка/точка росы) данные поменялись
                 invalidate_chart_cache({'daily', 'forecast', 'ref', 'dew'})
+                schedule_prerender(['daily', 'forecast', 'ref', 'dew'])
                 logger.info("Open-Meteo: обновлено %d часов", len(rows))
             else:
                 logger.warning("Open-Meteo: пустой ответ")
@@ -1890,29 +1891,38 @@ async def create_chart(mode: str, label: str) -> Optional[io.BytesIO]:
     return None
 
 
-# --- Пререндер суточных графиков: кнопки бота отдают картинку мгновенно ---
-_daily_prerender_task: Optional[asyncio.Task] = None
+# --- Пререндер графиков: после сброса кэша греем его в фоне,
+# --- чтобы кнопки бота отдали картинку мгновенно, без ожидания рендера
+_prerender_task: Optional[asyncio.Task] = None
+_prerender_queue: list = []
 
 
-async def _prerender_daily_charts() -> None:
-    try:
-        await create_chart('daily', CHART_LABELS['daily'])
-        await create_chart('pres24', CHART_LABELS['pres24'])
-    except Exception:
-        logger.exception("Пререндер суточных графиков: ошибка")
+async def _prerender_worker() -> None:
+    global _prerender_queue
+    while _prerender_queue:
+        mode = _prerender_queue.pop(0)
+        try:
+            await create_chart(mode, CHART_LABELS.get(mode, mode))
+        except Exception:
+            logger.exception("Пререндер графика %s: ошибка", mode)
 
 
-def schedule_prerender_daily() -> None:
-    """Из любого контекста (в т.ч. Flask-потока): перерисовать суточные
-    графики в фоне, чтобы кнопки бота отдали их мгновенно из кэша."""
+def schedule_prerender(modes) -> None:
+    """Из любого контекста (в т.ч. Flask-потока): поставить режимы
+    на фоновый рендер. Повторные вызовы сливаются в одну задачу."""
+    global _prerender_queue, _prerender_task
+    new_modes = [m for m in modes if m not in _prerender_queue]
+    if not new_modes:
+        return
+    _prerender_queue.extend(new_modes)
     if _wake_loop is None:
         return
 
     def _spawn():
-        global _daily_prerender_task
-        if _daily_prerender_task is not None and not _daily_prerender_task.done():
+        global _prerender_task
+        if _prerender_task is not None and not _prerender_task.done():
             return
-        _daily_prerender_task = asyncio.create_task(_prerender_daily_charts())
+        _prerender_task = asyncio.create_task(_prerender_worker())
 
     try:
         _wake_loop.call_soon_threadsafe(_spawn)
@@ -2492,7 +2502,7 @@ async def manual_input_process(message: types.Message, state: FSMContext) -> Non
         return
     await execute_query("INSERT INTO weather_data (temp, hum, pres) VALUES (?, ?, ?)", (t, h, p))
     invalidate_chart_cache({'daily', 'pres24'})   # станционные графики; om-режимы — по TTL
-    schedule_prerender_daily()
+    schedule_prerender(['daily', 'pres24'])
     await state.clear()
     await message.answer(f"✅ Внесено: `{t}°C / {h}% / {fmt_num(p)} мм`",
                          parse_mode="Markdown")
@@ -2877,7 +2887,7 @@ def admin_data_insert():
         _db_query_sync("INSERT INTO weather_data (temp, hum, pres) VALUES (?, ?, ?)",
                        (t, h, p))
         invalidate_chart_cache()
-        schedule_prerender_daily()
+        schedule_prerender(['daily', 'pres24'])
     except (TypeError, ValueError):
         pass
     return redirect('/admin/data')
