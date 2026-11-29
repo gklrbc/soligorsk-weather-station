@@ -115,7 +115,13 @@ ALERT_COOLDOWN_S = 3600
 BACKUP_KEEP = 7
 BACKUP_INTERVAL_S = 24 * 3600
 ESP_ALERT_MAX_LEN = 400
-CHART_CACHE_TTL_S = 50              # NEW: кэш готовых PNG
+CHART_CACHE_TTL_S = 50              # TTL по умолчанию (для режимов без своего значения)
+# Честный TTL по режимам: недельный/месячный меняются раз в сутки —
+# незачем рендерить их каждые 50 секунд, пока открыта админка
+CHART_TTL_BY_MODE = {
+    'daily': 120, 'pres24': 120, 'forecast': 600,
+    'ref': 600, 'dew': 1800, 'weekly': 1800, 'monthly': 3600,
+}
 WEB_PORT = 8080
 WEB_ADMIN_PATH = "/admin"
 
@@ -433,6 +439,10 @@ def init_db_sync() -> None:
                       user_id INTEGER, ts DATETIME)''')
         conn.execute('''CREATE INDEX IF NOT EXISTS idx_ue_uid_ts
                         ON user_events(user_id, ts)''')
+        # индекс по времени: все выборки дашборда/графиков/watcher'ов
+        # фильтруют weather_data по timestamp — без индекса это full scan
+        conn.execute('''CREATE INDEX IF NOT EXISTS idx_wd_ts
+                        ON weather_data(timestamp)''')
         conn.execute('''CREATE TABLE IF NOT EXISTS ref_checks
                      (ts TEXT PRIMARY KEY,
                       ref REAL,
@@ -463,18 +473,44 @@ def ensure_ref_columns(conn) -> None:
             conn.execute(f"ALTER TABLE ref_checks ADD COLUMN {col} REAL")
 
 
+_aiodb = None
+
+
+async def _get_aiodb():
+    """Постоянное соединение: подключение к SQLite на каждый запрос
+    плодило потоки и съедало десятки миллисекунд на кнопку."""
+    global _aiodb
+    if _aiodb is None:
+        _aiodb = await aiosqlite.connect(DB_NAME, timeout=10)
+        await _aiodb.execute("PRAGMA busy_timeout=10000;")
+        await _aiodb.execute("PRAGMA journal_mode=WAL;")
+        _aiodb.row_factory = aiosqlite.Row
+    return _aiodb
+
+
 async def execute_query(query: str, params: Tuple = (), fetch: bool = False, fetch_one: bool = False):
+    global _aiodb
     try:
-        async with aiosqlite.connect(DB_NAME) as db:
-            db.row_factory = aiosqlite.Row
-            cursor = await db.execute(query, params)
-            if fetch:
-                return await cursor.fetchall()
-            if fetch_one:
-                return await cursor.fetchone()
+        db = await _get_aiodb()
+        cursor = await db.execute(query, params)
+        if fetch:
+            rows = await cursor.fetchall()
             await db.commit()
+            return rows
+        if fetch_one:
+            row = await cursor.fetchone()
+            await db.commit()
+            return row
+        await db.commit()
     except Exception as e:
         logger.error(f"🔥 Ошибка БД: {e}")
+        # соединение могло протухнуть — пересоздадим при следующем вызове
+        try:
+            if _aiodb is not None:
+                await _aiodb.close()
+        except Exception:                                   # noqa: BLE001
+            pass
+        _aiodb = None
         return None
     return None
 
@@ -1072,6 +1108,8 @@ async def ref_watcher() -> None:
                         [(ts, tv, hv, pv, fetched_at) for ts, tv, hv, pv in rows])
                     conn.execute("DELETE FROM ref_checks WHERE ts < datetime('now', '-30 days')")
                     conn.commit()
+                # om-графики (24ч/прогноз/сверка/точка росы) данные поменялись
+                invalidate_chart_cache({'daily', 'forecast', 'ref', 'dew'})
                 logger.info("Open-Meteo: обновлено %d часов", len(rows))
             else:
                 logger.warning("Open-Meteo: пустой ответ")
@@ -1456,11 +1494,18 @@ def _chart_cache_get(key):
 
 
 def _chart_cache_put(key, data: bytes) -> None:
-    _chart_cache[key] = (time.time() + CHART_CACHE_TTL_S, data)
+    ttl = CHART_TTL_BY_MODE.get(key[0], CHART_CACHE_TTL_S)
+    _chart_cache[key] = (time.time() + ttl, data)
 
 
-def invalidate_chart_cache() -> None:
-    _chart_cache.clear()
+def invalidate_chart_cache(modes=None) -> None:
+    """modes=None — сбросить всё; иначе — только перечисленные режимы."""
+    if modes is None:
+        _chart_cache.clear()
+        return
+    for key in list(_chart_cache):
+        if key and key[0] in modes:
+            _chart_cache.pop(key, None)
 
 
 def _postprocess_rows(mode: str, rows) -> list:
@@ -2383,7 +2428,7 @@ async def manual_input_process(message: types.Message, state: FSMContext) -> Non
                              "Или /cancel.", parse_mode="Markdown")
         return
     await execute_query("INSERT INTO weather_data (temp, hum, pres) VALUES (?, ?, ?)", (t, h, p))
-    invalidate_chart_cache()
+    invalidate_chart_cache({'daily', 'pres24'})   # станционные графики; om-режимы — по TTL
     await state.clear()
     await message.answer(f"✅ Внесено: `{t}°C / {h}% / {fmt_num(p)} мм`",
                          parse_mode="Markdown")
