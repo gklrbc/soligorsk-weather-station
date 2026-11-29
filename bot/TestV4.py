@@ -78,6 +78,9 @@ except ImportError:
 
 TOKEN = getattr(_sec, "BOT_TOKEN", "")
 ADMIN_PASS = getattr(_sec, "ADMIN_PASS", "")
+
+# Telegram ID владельца — получатель алертов в режиме «только мне»
+OWNER_ID = 5144885483
 SENSOR_KEY = getattr(_sec, "SENSOR_KEY", "")
 HOME_LAT = getattr(_sec, "HOME_LAT", 0.0)
 HOME_LON = getattr(_sec, "HOME_LON", 0.0)
@@ -282,6 +285,8 @@ def get_admin_kb() -> ReplyKeyboardMarkup:
     test_btn_text = "🧪 Тест без БД: ВКЛ" if TEST_MODE else "🧪 Тест без БД: ВЫКЛ"
     source_btn = ("📡 Источник: Open-Meteo" if get_data_source() == 'om'
                   else "📡 Источник: станция")
+    scope_btn = ("🔇 Алерты: мне" if alerts_only_me()
+                 else "📢 Алерты: всем")
     return ReplyKeyboardMarkup(keyboard=[
         [KeyboardButton(text="📊 Статус системы"), KeyboardButton(text="📈 Аналитика")],
         [KeyboardButton(text="🌡 CPU и RAM"), KeyboardButton(text="🕒 Последние данные")],
@@ -289,9 +294,10 @@ def get_admin_kb() -> ReplyKeyboardMarkup:
         [KeyboardButton(text="💾 Бэкап сейчас"), KeyboardButton(text="✍️ Внести данные")],
         [KeyboardButton(text="🧹 Очистить БД"), KeyboardButton(text="🛠 Тех. перерыв")],
         [KeyboardButton(text="✅ Возобновить"), KeyboardButton(text=test_btn_text)],
-        [KeyboardButton(text=source_btn), KeyboardButton(text="🔔 Алерты")],
-        [KeyboardButton(text="🪪 Мой ID"), KeyboardButton(text="ℹ️ Фичи")],
-        [KeyboardButton(text="🖥 Веб-админка"), KeyboardButton(text="🚪 Выход")]
+        [KeyboardButton(text=source_btn), KeyboardButton(text=scope_btn)],
+        [KeyboardButton(text="🔔 Алерты"), KeyboardButton(text="🪪 Мой ID")],
+        [KeyboardButton(text="ℹ️ Фичи"), KeyboardButton(text="🖥 Веб-админка")],
+        [KeyboardButton(text="🚪 Выход")]
     ], resize_keyboard=True)
 
 
@@ -525,7 +531,22 @@ def alert_allowed(kind: str, cooldown: int = ALERT_COOLDOWN_S) -> bool:
     return False
 
 
-async def broadcast(text: str) -> int:
+def alerts_only_me() -> bool:
+    """Настройка «кому приходят алерты»: 'all' — всем пользователям, 'me' — владельцу."""
+    return get_setting('alerts_scope', 'all') == 'me'
+
+
+async def broadcast(text: str, alerts: bool = False) -> int:
+    """Рассылка. alerts=True — алерт-трак: при настройке «только мне»
+    уходит одному владельцу (OWNER_ID), дайджесты и рассылки — как раньше."""
+    if alerts and alerts_only_me():
+        count = 0
+        try:
+            await bot.send_message(OWNER_ID, text)
+            count = 1
+        except TelegramAPIError:
+            pass
+        return count
     users = await execute_query(
         "SELECT user_id FROM users WHERE IFNULL(blocked, 0) = 0", fetch=True)
     count = 0
@@ -549,7 +570,7 @@ async def send_alert(kind: str, text: str, cooldown: int = ALERT_COOLDOWN_S) -> 
     if not alert_enabled(kind):
         return
     if alert_allowed(kind, cooldown):
-        await broadcast(text)
+        await broadcast(text, alerts=True)
 
 # ==================== МЕТЕО-МАТЕМАТИКА ====================
 def dew_point(t: float, h: float) -> Optional[float]:
@@ -782,7 +803,7 @@ async def esp_alert_watcher() -> None:
         try:
             while esp_alert_queue:
                 text = esp_alert_queue.popleft()
-                await broadcast(f"📡 От станции: {text}")
+                await broadcast(f"📡 От станции: {text}", alerts=True)
             while web_broadcast_queue:
                 text = web_broadcast_queue.popleft()
                 sent = await broadcast(text)
@@ -806,12 +827,14 @@ async def silence_watcher() -> None:
                                 and alert_enabled('silence')):
                             silence_flag = True
                             await broadcast(f"🔇 Станция не отвечает: последний замер "
-                                            f"{int(mins_ago)} мин назад (> {SILENCE_LIMIT_MIN} мин).")
+                                            f"{int(mins_ago)} мин назад (> {SILENCE_LIMIT_MIN} мин).",
+                                            alerts=True)
                     elif silence_flag:
                         silence_flag = False
                         _last_alert_at.pop('silence', None)
                         if alert_enabled('silence'):
-                            await broadcast("🟢 Станция вернулась в онлайн, данные снова пишутся.")
+                            await broadcast("🟢 Станция вернулась в онлайн, данные снова пишутся.",
+                                            alerts=True)
         except Exception:
             logger.exception("Ошибка в silence_watcher")
         await asyncio.sleep(CHECK_INTERVAL_S)
@@ -826,7 +849,7 @@ async def sensor_error_watcher() -> None:
             reject_stamps.extend(recent)
             if len(recent) >= 3 and alert_allowed('sensor_error'):
                 await broadcast(f"⚠️ Станция передаёт некорректные данные: {len(recent)} отказов "
-                                f"за 15 мин (вне диапазона / неверный ключ).")
+                                f"за 15 мин (вне диапазона / неверный ключ).", alerts=True)
         except Exception:
             logger.exception("Ошибка в sensor_error_watcher")
         await asyncio.sleep(CHECK_INTERVAL_S)
@@ -850,7 +873,7 @@ async def temp_jump_watcher() -> None:
                     arrow = "⬇️" if delta < 0 else "⬆️"
                     await broadcast(f"{arrow} Резкое изменение температуры: {delta:+.1f} °C "
                                     f"за последние ~30 мин (было {round(prev_stats[0], 1)}, "
-                                    f"стало {round(now_stats[0], 1)}).")
+                                    f"стало {round(now_stats[0], 1)}).", alerts=True)
         except Exception:
             logger.exception("Ошибка в temp_jump_watcher")
         await asyncio.sleep(TREND_CHECK_INTERVAL_S)
@@ -864,7 +887,7 @@ async def frost_watcher() -> None:
             if row and row[0] is not None and row[0] <= FROST_THRESHOLD_C:
                 if alert_allowed('frost', FROST_COOLDOWN_S):
                     await broadcast(f"🥶 Мороз!: текущая температура {round(row[0], 1)} °C "
-                                    f"(ниже {FROST_THRESHOLD_C} °C).")
+                                    f"(ниже {FROST_THRESHOLD_C} °C).", alerts=True)
         except Exception:
             logger.exception("Ошибка в frost_watcher")
         await asyncio.sleep(CHECK_INTERVAL_S)
@@ -879,7 +902,8 @@ async def heat_watcher() -> None:
             if row and row[0] is not None and row[0] >= HEAT_THRESHOLD_C:
                 if alert_allowed('heat', HEAT_COOLDOWN_S):
                     await broadcast(f"🔥 Жара: текущая температура {round(row[0], 1)} °C "
-                                    f"(выше {HEAT_THRESHOLD_C} °C). Пей больше воды ☀️")
+                                    f"(выше {HEAT_THRESHOLD_C} °C). Пей больше воды ☀️",
+                                    alerts=True)
         except Exception:
             logger.exception("Ошибка в heat_watcher")
         await asyncio.sleep(CHECK_INTERVAL_S)
@@ -897,7 +921,7 @@ async def fog_watcher() -> None:
                         and row[1] >= FOG_MIN_HUM and alert_allowed('fog', FOG_COOLDOWN_S)):
                     await broadcast(f"🌫 Риск тумана/сырости: температура {round(row[0], 1)}°C "
                                     f"почти равна точке росы {dpv}°C "
-                                    f"(влажность {round(row[1])}%).")
+                                    f"(влажность {round(row[1])}%).", alerts=True)
         except Exception:
             logger.exception("Ошибка в fog_watcher")
         await asyncio.sleep(CHECK_INTERVAL_S)
@@ -1912,7 +1936,8 @@ async def cmd_promo(message: types.Message) -> None:
         "  давление на неделе, кэш PNG\n"
         "• прогноз 24ч: график будущих часов из Open-Meteo\n"
         "• ночные бэкапы + «Бэкап сейчас» файлом, экспорт CSV/Excel\n"
-        "• /alert — труба алертов из прошивки ESP32"
+        "• /alert — труба алертов из прошивки ESP32\n"
+        "• «🔇 Алерты: мне» — алерты только владельцу (кнопка в админ-меню)"
     )
 
 
@@ -1981,6 +2006,20 @@ async def toggle_data_source_handler(message: types.Message) -> None:
     await message.answer(f"📡 Источник данных бота: {name}.\n"
                          f"«Погода сейчас», точка росы, «как одеться» и графики "
                          f"теперь берут данные {('из Open-Meteo' if new_mode == 'om' else 'со станции')}.",
+                         reply_markup=get_admin_kb())
+
+
+@dp.message(F.text.in_({"📢 Алерты: всем", "🔇 Алерты: мне"}))
+async def alerts_scope_toggle_handler(message: types.Message) -> None:
+    """Кому приходят алерты: всем пользователям или только владельцу."""
+    if message.from_user.id not in _admin_uids:
+        return
+    only_me = alerts_only_me()
+    set_setting('alerts_scope', 'all' if only_me else 'me')
+    state = "🔇 только владельцу" if not only_me else "📢 всем пользователям"
+    await message.answer(f"📢 Алерты (молчание, датчик, скачки, мороз/жара/туман, "
+                         f"от станции) будут приходить: {state}.\n"
+                         f"Дайджесты и рассылки — как раньше.",
                          reply_markup=get_admin_kb())
 
 
