@@ -258,6 +258,18 @@ ADMIN_COOKIE = "ws_session"
 WEB_SESSION_TTL_S = 12 * 3600
 web_broadcast_queue: deque = deque(maxlen=20)
 esp_alert_queue: deque = deque(maxlen=20)
+# мгновенное пробуждение watcher'а очередей из Flask-потока
+_esp_wake: asyncio.Event = asyncio.Event()
+_wake_loop: asyncio.AbstractEventLoop = None
+
+
+def wake_esp_watcher() -> None:
+    """Безопасный вызов из Flask-потока (не-async контекст)."""
+    if _wake_loop is not None:
+        try:
+            _wake_loop.call_soon_threadsafe(_esp_wake.set)
+        except RuntimeError:
+            pass
 
 
 class DevStates(StatesGroup):
@@ -753,6 +765,8 @@ def update():
                 conn.execute("INSERT INTO weather_data (temp, hum, pres) VALUES (?, ?, ?)",
                              (t, h, p))
             conn.commit()
+        invalidate_chart_cache({'daily', 'pres24'})
+        schedule_prerender_daily()
         return "OK", 200
     except Exception as e:
         logger.error(f"Flask /update error: {e}")
@@ -811,6 +825,9 @@ def update_batch():
     finally:
         conn.close()
     logger.info("update_batch: вставлено %d, пропущено %d", inserted, skipped)
+    if inserted:
+        invalidate_chart_cache({'daily', 'pres24'})
+        schedule_prerender_daily()
     return json.dumps({"ok": True, "inserted": inserted, "skipped": skipped}), 200
 
 
@@ -826,6 +843,7 @@ def esp_alert():
     if not alert_allowed(f'esp:{text[:80]}'):
         return "OK (throttled)", 200
     esp_alert_queue.append(text[:ESP_ALERT_MAX_LEN])
+    wake_esp_watcher()
     return "OK", 200
 
 
@@ -837,6 +855,14 @@ def health():
 async def esp_alert_watcher() -> None:
     while True:
         try:
+            if not esp_alert_queue and not web_broadcast_queue:
+                # событие + fallback-таймаут: просыпаемся мгновенно от Flask,
+                # но остаёмся живы, если будильна потерялась
+                try:
+                    await asyncio.wait_for(_esp_wake.wait(), timeout=5)
+                except asyncio.TimeoutError:
+                    pass
+            _esp_wake.clear()
             while esp_alert_queue:
                 text = esp_alert_queue.popleft()
                 await broadcast(f"📡 От станции: {text}", alerts=True)
@@ -846,7 +872,7 @@ async def esp_alert_watcher() -> None:
                 logger.info("Рассылка веб-админки отправлена (%d получ.)", sent)
         except Exception:
             logger.exception("Ошибка в esp_alert_watcher")
-        await asyncio.sleep(2)
+        await asyncio.sleep(0.1)
 
 
 async def silence_watcher() -> None:
@@ -1856,6 +1882,36 @@ async def create_chart(mode: str, label: str) -> Optional[io.BytesIO]:
         return io.BytesIO(png)
     return None
 
+
+# --- Пререндер суточных графиков: кнопки бота отдают картинку мгновенно ---
+_daily_prerender_task: Optional[asyncio.Task] = None
+
+
+async def _prerender_daily_charts() -> None:
+    try:
+        await create_chart('daily', CHART_LABELS['daily'])
+        await create_chart('pres24', CHART_LABELS['pres24'])
+    except Exception:
+        logger.exception("Пререндер суточных графиков: ошибка")
+
+
+def schedule_prerender_daily() -> None:
+    """Из любого контекста (в т.ч. Flask-потока): перерисовать суточные
+    графики в фоне, чтобы кнопки бота отдали их мгновенно из кэша."""
+    if _wake_loop is None:
+        return
+
+    def _spawn():
+        global _daily_prerender_task
+        if _daily_prerender_task is not None and not _daily_prerender_task.done():
+            return
+        _daily_prerender_task = asyncio.create_task(_prerender_daily_charts())
+
+    try:
+        _wake_loop.call_soon_threadsafe(_spawn)
+    except RuntimeError:
+        pass
+
 # ==================== МИНИМАЛЬНЫЙ XLSX (без openpyxl) ====================
 def _xml_escape(s: str) -> str:
     return s.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
@@ -2429,6 +2485,7 @@ async def manual_input_process(message: types.Message, state: FSMContext) -> Non
         return
     await execute_query("INSERT INTO weather_data (temp, hum, pres) VALUES (?, ?, ?)", (t, h, p))
     invalidate_chart_cache({'daily', 'pres24'})   # станционные графики; om-режимы — по TTL
+    schedule_prerender_daily()
     await state.clear()
     await message.answer(f"✅ Внесено: `{t}°C / {h}% / {fmt_num(p)} мм`",
                          parse_mode="Markdown")
@@ -2779,6 +2836,7 @@ def admin_broadcast():
     text = (request.form.get('text') or '').strip()
     if text:
         web_broadcast_queue.append(text[:4000])
+        wake_esp_watcher()
     return redirect('/admin/users')
 
 
@@ -2812,6 +2870,7 @@ def admin_data_insert():
         _db_query_sync("INSERT INTO weather_data (temp, hum, pres) VALUES (?, ?, ?)",
                        (t, h, p))
         invalidate_chart_cache()
+        schedule_prerender_daily()
     except (TypeError, ValueError):
         pass
     return redirect('/admin/data')
@@ -3042,6 +3101,8 @@ def run_flask() -> None:
 
 
 async def main() -> None:
+    global _wake_loop
+    _wake_loop = asyncio.get_running_loop()
     logger.info("TestV4 стартовал. Веб-админка на порту %s", WEB_PORT)
     for coro in (silence_watcher(), sensor_error_watcher(), temp_jump_watcher(),
                  frost_watcher(), heat_watcher(), fog_watcher(),
