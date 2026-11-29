@@ -496,6 +496,9 @@ async def _get_aiodb():
         _aiodb = await aiosqlite.connect(DB_NAME, timeout=10)
         await _aiodb.execute("PRAGMA busy_timeout=10000;")
         await _aiodb.execute("PRAGMA journal_mode=WAL;")
+        # NORMAL в WAL: fsync только на чекпоинтах (потеря при пропадании
+        # питания — последние секунды записей, станция их перешлёт)
+        await _aiodb.execute("PRAGMA synchronous=NORMAL;")
         _aiodb.row_factory = aiosqlite.Row
     return _aiodb
 
@@ -532,6 +535,7 @@ def _db_query_sync(query: str, params: Tuple = (), fetch: bool = False, fetch_on
     conn = sqlite3.connect(DB_NAME, timeout=10)
     try:
         conn.execute("PRAGMA busy_timeout=10000;")
+        conn.execute("PRAGMA synchronous=NORMAL;")
         cur = conn.execute(query, params)
         if fetch:
             return cur.fetchall()
@@ -757,6 +761,7 @@ def update():
     try:
         with sqlite3.connect(DB_NAME, timeout=10) as conn:
             conn.execute("PRAGMA busy_timeout=10000;")
+            conn.execute("PRAGMA synchronous=NORMAL;")
             if ts_utc:
                 conn.execute(
                     "INSERT INTO weather_data (timestamp, temp, hum, pres) VALUES (?, ?, ?, ?)",
@@ -796,6 +801,7 @@ def update_batch():
     conn = sqlite3.connect(DB_NAME, timeout=15)
     try:
         conn.execute("PRAGMA busy_timeout=10000;")
+        conn.execute("PRAGMA synchronous=NORMAL;")
         for r in readings:
             try:
                 ts = str(r['ts'])[:19]
@@ -1128,6 +1134,7 @@ async def ref_watcher() -> None:
                 fetched_at = datetime.datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S')
                 with sqlite3.connect(DB_NAME, timeout=10) as conn:
                     conn.execute("PRAGMA busy_timeout=10000;")
+                    conn.execute("PRAGMA synchronous=NORMAL;")
                     conn.executemany(
                         "INSERT OR REPLACE INTO ref_checks "
                         "(ts, ref, hum, pres, fetched_at) VALUES (?, ?, ?, ?, ?)",
