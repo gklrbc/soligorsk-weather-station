@@ -124,7 +124,7 @@ CHART_TTL_BY_MODE = {
 }
 # Фоновый прогрев: раз в цикл перерисовываем всё, что истекло/инвалидировано,
 # чтобы кэш графиков никогда не был холодным
-PRERENDER_INTERVAL_S = 60
+PRERENDER_INTERVAL_S = 15
 PRERENDER_MODES = ('daily', 'pres24', 'forecast', 'ref', 'dew',
                    'weekly', 'monthly')
 WEB_PORT = 8080
@@ -1695,7 +1695,7 @@ def _render_chart_locked(rows: List[Tuple], mode: str, label: str) -> Optional[b
     if not rows:
         return None
     plt.style.use('default')
-    fig, ax = plt.subplots(figsize=(12, 6), dpi=120)
+    fig, ax = plt.subplots(figsize=(12, 6), dpi=100)
 
     BG, TXT, GRID = '#0f1419', '#c0c8d1', '#1e2734'
     fig.patch.set_facecolor(BG)
@@ -1818,7 +1818,7 @@ def _render_chart_sync(rows, mode, label) -> Optional[bytes]:
 def _render_empty_sync(label: str) -> bytes:
     with _PLT_LOCK:
         plt.style.use('default')
-        fig, ax = plt.subplots(figsize=(12, 6), dpi=120)
+        fig, ax = plt.subplots(figsize=(12, 6), dpi=100)
         BG, TXT = '#0f1419', '#c0c8d1'
         fig.patch.set_facecolor(BG)
         ax.set_facecolor(BG)
@@ -1849,7 +1849,7 @@ def _render_ref_locked(rows) -> Optional[bytes]:
     if not rows:
         return None
     plt.style.use('default')
-    fig, ax = plt.subplots(figsize=(12, 6), dpi=120)
+    fig, ax = plt.subplots(figsize=(12, 6), dpi=100)
     BG, TXT, GRID = '#0f1419', '#c0c8d1', '#1e2734'
     fig.patch.set_facecolor(BG)
     ax.set_facecolor(BG)
