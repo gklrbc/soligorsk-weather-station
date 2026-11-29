@@ -1490,7 +1490,8 @@ def _render_chart_locked(rows: List[Tuple], mode: str, label: str) -> Optional[b
     fig.patch.set_facecolor(BG)
     ax.set_facecolor(BG)
 
-    now_day = datetime.datetime.now().strftime('%d')
+    # «сегодня» по местному времени (Минск), независимо от TZ системы
+    now_day = (datetime.datetime.utcnow() + LOCAL_TZ_SHIFT).strftime('%d')
     ax2 = None
     unit = '°C'
 
@@ -1692,40 +1693,42 @@ def _render_ref_locked(rows) -> Optional[bytes]:
     return buf.getvalue()
 
 
+# ts в ref_checks хранятся в UTC (Open-Meteo отдаёт timezone=UTC) —
+# подписи часов на графиках конвертируем в местное время (Минск, UTC+3)
 OM_CHART_SQL = {
-    'daily': """
-        SELECT strftime('%d', ts) AS d,
-               strftime('%H:00', ts) AS h,
+    'daily': f"""
+        SELECT strftime('%d', datetime(ts, '{TIMEZONE_OFFSET}')) AS d,
+               strftime('%H:00', datetime(ts, '{TIMEZONE_OFFSET}')) AS h,
                AVG(ref), AVG(hum), MIN(ts) AS ts
         FROM ref_checks
         WHERE ts > datetime('now', '-24 hours') AND ts <= datetime('now')
           AND ref IS NOT NULL
         GROUP BY d, h ORDER BY MIN(ts) ASC
     """,
-    'weekly': """
-        SELECT strftime('%d.%m', ts) AS d, AVG(ref), AVG(pres)
+    'weekly': f"""
+        SELECT strftime('%d.%m', datetime(ts, '{TIMEZONE_OFFSET}')) AS d, AVG(ref), AVG(pres)
         FROM ref_checks
         WHERE ts > datetime('now', '-7 days') AND ts <= datetime('now')
           AND ref IS NOT NULL
         GROUP BY d ORDER BY MIN(ts) ASC
     """,
-    'monthly': """
-        SELECT strftime('%d.%m', ts) AS d, AVG(ref)
+    'monthly': f"""
+        SELECT strftime('%d.%m', datetime(ts, '{TIMEZONE_OFFSET}')) AS d, AVG(ref)
         FROM ref_checks
         WHERE ts > datetime('now', '-30 days') AND ts <= datetime('now')
           AND ref IS NOT NULL
         GROUP BY d ORDER BY MIN(ts) ASC
     """,
-    'dew': """
-        SELECT strftime('%d.%m', ts) AS d, AVG(ref), AVG(hum)
+    'dew': f"""
+        SELECT strftime('%d.%m', datetime(ts, '{TIMEZONE_OFFSET}')) AS d, AVG(ref), AVG(hum)
         FROM ref_checks
         WHERE ts > datetime('now', '-7 days') AND ts <= datetime('now')
           AND ref IS NOT NULL AND hum IS NOT NULL
         GROUP BY d ORDER BY MIN(ts) ASC
     """,
-    'forecast': """
-        SELECT strftime('%d', ts) AS d,
-               strftime('%H:00', ts) AS h,
+    'forecast': f"""
+        SELECT strftime('%d', datetime(ts, '{TIMEZONE_OFFSET}')) AS d,
+               strftime('%H:00', datetime(ts, '{TIMEZONE_OFFSET}')) AS h,
                AVG(ref), AVG(hum), MIN(ts) AS ts
         FROM ref_checks
         WHERE ts > datetime('now') AND ts <= datetime('now', '+24 hours')
@@ -2810,9 +2813,9 @@ def admin_chart(mode: str):
                        WHERE timestamp > datetime('now', '-7 days') AND temp IS NOT NULL
                        GROUP BY h ORDER BY h""", fetch=True) or []
                 refs = _db_query_sync(
-                    """SELECT strftime('%Y-%m-%d %H:00:00', ts) AS h, ref
-                       FROM ref_checks
-                       WHERE ts <= datetime('now') ORDER BY h""", fetch=True) or []
+                    f"""SELECT strftime('%Y-%m-%d %H:00:00', datetime(ts, '{TIMEZONE_OFFSET}')) AS h, ref
+                        FROM ref_checks
+                        WHERE ts <= datetime('now') ORDER BY h""", fetch=True) or []
                 od = {r[0]: r[1] for r in ours}
                 rd = {r[0]: r[1] for r in refs}
                 # метки короче: «23.11 14ч»
