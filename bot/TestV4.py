@@ -1579,18 +1579,11 @@ def _render_chart_locked(rows: List[Tuple], mode: str, label: str) -> Optional[b
     if ax2 is None:
         ax.spines['right'].set_visible(False)
 
-    # равномерная сетка подписей с гарантированным включением обоих краёв:
-    # подбираем шаг, чтобы последний индекс попадал на сетку (нет «дыр» 06→09)
+    # сетка подписей строится от правого края шагом 2 часа:
+    # текущий час всегда подписан, промежутки между подписями равномерные
     n = len(x)
-    step = next((s for s in (2, 3, 4, 6, 8, 12) if (n - 1) % s == 0), max(1, n // 12))
-    if (n - 1) % step == 0:
-        ticks = list(range(0, n, step))
-    else:
-        ticks = list(range(0, n, step))
-        if ticks[-1] != n - 1:
-            if ticks[-1] == n - 2:
-                ticks.pop()
-            ticks.append(n - 1)
+    step = 2 if n > 13 else 1
+    ticks = sorted(range(n - 1, -1, -step))
     ax.set_xticks([x[i] for i in ticks])
     ax.set_xticklabels([labels[i] for i in ticks], rotation=45, ha='right', fontsize=9)
     ax.tick_params(axis='x', colors=TXT)
