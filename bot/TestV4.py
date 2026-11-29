@@ -1542,12 +1542,16 @@ def _render_chart_locked(rows: List[Tuple], mode: str, label: str) -> Optional[b
             solid_capstyle='round', solid_joinstyle='round')
     _gradient_fill(ax, x, sm, line_color, bottom)
 
-    i_min, i_max = data.index(mn), data.index(mx)
-    ax.scatter([i_min], [mn], color='#f87171', s=42, zorder=6, edgecolors=BG, linewidths=1.2)
-    ax.scatter([i_max], [mx], color='#34d399', s=42, zorder=6, edgecolors=BG, linewidths=1.2)
-    ax.annotate(f"▼ {mn}{unit}", (i_min, mn), xytext=(0, -16),
+    # маркеры — по сглаженной кривой: сидят точно на толстой линии
+    # (сырые min/max на краях окна визуально «висели» рядом с ней)
+    sm_min, sm_max = min(sm), max(sm)
+    i_min, i_max = sm.index(sm_min), sm.index(sm_max)
+    mn, mx = round(sm_min, 1), round(sm_max, 1)
+    ax.scatter([i_min], [sm_min], color='#f87171', s=42, zorder=6, edgecolors=BG, linewidths=1.2)
+    ax.scatter([i_max], [sm_max], color='#34d399', s=42, zorder=6, edgecolors=BG, linewidths=1.2)
+    ax.annotate(f"▼ {mn}{unit}", (i_min, sm_min), xytext=(0, -16),
                 textcoords="offset points", ha='center', color='#f87171', fontsize=9)
-    ax.annotate(f"▲ {mx}{unit}", (i_max, mx), xytext=(0, 10),
+    ax.annotate(f"▲ {mx}{unit}", (i_max, sm_max), xytext=(0, 10),
                 textcoords="offset points", ha='center', color='#34d399', fontsize=9)
 
     # Правые оси: влажность (24ч/прогноз) / давление (неделя)
@@ -1575,13 +1579,18 @@ def _render_chart_locked(rows: List[Tuple], mode: str, label: str) -> Optional[b
     if ax2 is None:
         ax.spines['right'].set_visible(False)
 
-    step = max(1, len(x) // 12)
-    ticks = list(range(0, len(x), step))
-    if ticks and ticks[-1] != len(x) - 1:
-        # текущий час всегда подписан, иначе правый край кажется «отстающим»
-        if ticks[-1] == len(x) - 2:
-            ticks.pop()
-        ticks.append(len(x) - 1)
+    # равномерная сетка подписей с гарантированным включением обоих краёв:
+    # подбираем шаг, чтобы последний индекс попадал на сетку (нет «дыр» 06→09)
+    n = len(x)
+    step = next((s for s in (2, 3, 4, 6, 8, 12) if (n - 1) % s == 0), max(1, n // 12))
+    if (n - 1) % step == 0:
+        ticks = list(range(0, n, step))
+    else:
+        ticks = list(range(0, n, step))
+        if ticks[-1] != n - 1:
+            if ticks[-1] == n - 2:
+                ticks.pop()
+            ticks.append(n - 1)
     ax.set_xticks([x[i] for i in ticks])
     ax.set_xticklabels([labels[i] for i in ticks], rotation=45, ha='right', fontsize=9)
     ax.tick_params(axis='x', colors=TXT)
