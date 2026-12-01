@@ -57,7 +57,8 @@
       </div>
       <div class="sys-foot">
         <span>замер · <span class="mono">{{ station_age }}</span></span>
-        <span>аптайм · <span class="mono">{{ uptime }}</span></span>
+        <span>малина · <span class="mono">{{ uptime }}</span></span>
+        <span>бот · <span class="mono">{{ bot_uptime }}</span></span>
         <span>старт · <span class="mono">{{ bot_started }}</span></span>
       </div>
     </div>
@@ -97,7 +98,7 @@
     </main>
 
     <footer class="footer">
-      <span>Бот запущен {{ bot_started }} · аптайм {{ uptime }}</span>
+      <span>Бот запущен {{ bot_started }} · аптайм бота {{ bot_uptime }} · малины {{ uptime }}</span>
       <span>Метеостанция «Солигорск» · домашняя локальная сеть</span>
     </footer>
   </div>

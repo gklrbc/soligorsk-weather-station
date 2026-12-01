@@ -690,6 +690,16 @@ def human_dh(seconds: float) -> str:
     return f"{minutes} мин"
 
 
+def system_uptime_seconds() -> float:
+    """Аптайм ОС (малины) из /proc/uptime; на не-Linux (Windows-разработка)
+    — аптайм процесса бота."""
+    try:
+        with open('/proc/uptime', 'r', encoding='ascii') as fh:
+            return float(fh.read().split()[0])
+    except Exception:
+        return time.time() - BOT_START_TIME
+
+
 def fmt_num(v) -> str:
     if v is None:
         return "—"
@@ -2498,6 +2508,7 @@ async def sys_status(message: types.Message) -> None:
         f"🧠 RAM занято: `{mem.percent}%`\n"
         f"🗄 БД: `{round(db_size, 1)} MB`, бэкапов: `{backup_count}`\n"
         f"⏱ Uptime бота: `{human_dh(time.time() - BOT_START_TIME)}`\n"
+        f"🖥 Uptime малины: `{human_dh(system_uptime_seconds())}`\n"
         f"🏁 Бот стартовал: `{BOT_STARTED_AT_STR}`\n"
         f"🔇 Watchdog: `{SILENCE_LIMIT_MIN} мин`\n"
         f"🥶 Мороз: `{FROST_THRESHOLD_C}°C` 🔥 Жара: `{HEAT_THRESHOLD_C}°C` "
@@ -2693,7 +2704,8 @@ def _common_ctx(active: str) -> dict:
     online, age = _station_state()
     r = _db_query_sync("SELECT COUNT(*) FROM users", fetch_one=True)
     return dict(active=active,
-                uptime=human_dh(time.time() - BOT_START_TIME),
+                uptime=human_dh(system_uptime_seconds()),
+                bot_uptime=human_dh(time.time() - BOT_START_TIME),
                 test_mode=TEST_MODE,
                 station_online=online,
                 station_age=age,
