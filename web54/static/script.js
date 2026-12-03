@@ -499,8 +499,8 @@
       }
       parts.push('<path d="' + path(values) + '" fill="none" stroke="' + colors.line + '" stroke-width="2" stroke-linejoin="round"/>');
 
-      var vmin = valid.reduce(function (a, b) { return b < a ? b : a; });
-      var vmax = valid.reduce(function (a, b) { return b > a ? b : a; });
+      var vmin = vals.reduce(function (a, b) { return b < a ? b : a; });
+      var vmax = vals.reduce(function (a, b) { return b > a ? b : a; });
       var iMin = values.indexOf(vmin), iMax = values.indexOf(vmax);
       parts.push('<circle cx="' + x(iMin).toFixed(1) + '" cy="' + y(vmin).toFixed(1) + '" r="4" fill="' + colors.ink + '"/>');
       parts.push('<circle cx="' + x(iMax).toFixed(1) + '" cy="' + y(vmax).toFixed(1) + '" r="4" fill="' + colors.line + '"/>');
