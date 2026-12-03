@@ -8,18 +8,15 @@
   var rootEl = document.documentElement;
   var THEME_KEY = 'soligorsk-theme';
 
-  /* ---------- Тема ---------- */
-  function systemDark() {
-    return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-  }
+  /* ---------- Тема (Console: graphite по умолчанию, paper — световой диал) ---------- */
   function storedTheme() {
     try {
       var v = localStorage.getItem(THEME_KEY);
-      return (v === 'light' || v === 'dark') ? v : null;
+      return (v === 'light' || v === 'graphite') ? v : null;
     } catch (e) { return null; }
   }
-  var theme = storedTheme() || (systemDark() ? 'dark' : 'light');
-  if (theme === 'dark') rootEl.setAttribute('data-theme', 'dark');
+  var theme = storedTheme() || 'graphite';
+  if (theme === 'paper') rootEl.setAttribute('data-theme', 'light');
 
   function onReady(fn) {
     if (document.readyState === 'loading') {
@@ -46,10 +43,11 @@
     var btn = document.getElementById('theme-toggle');
     if (!btn) return;
     btn.addEventListener('click', function () {
-      var dark = rootEl.getAttribute('data-theme') === 'dark';
-      if (dark) { rootEl.removeAttribute('data-theme'); }
-      else { rootEl.setAttribute('data-theme', 'dark'); }
-      try { localStorage.setItem(THEME_KEY, dark ? 'light' : 'dark'); } catch (e) {}
+      var light = rootEl.getAttribute('data-theme') === 'light';
+      if (light) { rootEl.removeAttribute('data-theme'); }
+      else { rootEl.setAttribute('data-theme', 'light'); }
+      try { localStorage.setItem(THEME_KEY, light ? 'graphite' : 'paper'); } catch (e) {}
+      document.dispatchEvent(new Event('charts:redraw'));
     });
   }
 
@@ -335,12 +333,12 @@
     });
   }
 
-  /* ---------- Автообновление графиков (60 с, только ?v=) ---------- */
+  /* ---------- Графики: JSON с малины, рисование на устройстве юзера (SVG) ---------- */
   function initCharts() {
     var box = document.getElementById('charts');
     if (!box) return;
-    var imgs = box.querySelectorAll('img.chart-img');
-    if (!imgs.length) return;
+    var bodies = box.querySelectorAll('.chart-body[data-chart]');
+    if (!bodies.length) return;
 
     var demo = box.getAttribute('data-demo') === '1';
     var PERIOD_SEC = 60;
@@ -349,17 +347,34 @@
     var countdownEl = document.getElementById('charts-countdown');
     var updatedEl = document.getElementById('charts-updated');
     var refreshBtn = document.getElementById('charts-refresh');
+    var cache = {};   // mode -> последний payload (для перерисовки при смене темы)
 
     function pad(n) { return (n < 10 ? '0' : '') + n; }
     function timeNow() {
       var d = new Date();
       return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
     }
+    function cssVar(name) {
+      return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    }
+
     function refresh() {
       var bust = Date.now();
-      Array.prototype.forEach.call(imgs, function (img) {
-        var mode = img.getAttribute('data-mode');
-        img.src = '/admin/chart/' + mode + '?v=' + bust + (demo ? '&demo=1' : '');
+      Array.prototype.forEach.call(bodies, function (body) {
+        var mode = body.getAttribute('data-chart');
+        fetch('/admin/chart/data/' + mode + '?v=' + bust + (demo ? '&demo=1' : ''), { credentials: 'same-origin' })
+          .then(function (r) {
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            return r.json();
+          })
+          .then(function (payload) {
+            if (!payload || payload.ok !== true) throw new Error('bad payload');
+            cache[mode] = payload;
+            drawChart(body, mode, payload);
+          })
+          .catch(function () {
+            body.innerHTML = '<div class="chart-loading">Не удалось загрузить данные</div>';
+          });
       });
       nextRefresh = bust + PERIOD_SEC * 1000;
       lastRefresh = bust;
@@ -370,12 +385,110 @@
       if (countdownEl) countdownEl.textContent = left;
       if (left <= 0) refresh();
     }
+
+    /* Рисование: inline SVG по правилам темы Console
+       (линии 2px, сетка 1px, подписи в measured-лице, маркеры только на точках) */
+    function drawChart(body, mode, payload) {
+      var rows = payload.rows || [];
+      if (!rows.length) {
+        body.innerHTML = '<div class="chart-loading">Нет данных за период</div>';
+        return;
+      }
+      var colors = {
+        cool: cssVar('--color-cool') || '#7fb2d9',
+        muted: cssVar('--color-muted') || '#adb3ba',
+        line: cssVar('--line') || '#3b3f44',
+        ink: cssVar('--ink') || '#eef0f2'
+      };
+      var W = Math.max(body.clientWidth || 320, 260), H = 210;
+      var padL = 12, padR = 52, padT = 20, padB = 26;
+      var labels = [], values = [], values2 = null, unit = '°C', pick2 = null;
+
+      if (mode === 'ref') {
+        rows.forEach(function (r) { labels.push(r[0]); values.push(r[1]); values2 = values2 || []; values2.push(r[2]); });
+      } else if (mode === 'weekly' || mode === 'monthly' || mode === 'dew') {
+        rows.forEach(function (r) { labels.push(r[0]); values.push(r[1]); });
+      } else { // daily, forecast, pres24: [d, h, value, ...]
+        rows.forEach(function (r) { labels.push(r[0] + ' ' + r[1]); values.push(r[2]); });
+        if (mode === 'pres24') unit = ' мм';
+      }
+
+      var iw = W - padL - padR, ih = H - padT - padB;
+      var vals = values.filter(function (v) { return v !== null && v === v; });
+      if (!vals.length) { body.innerHTML = '<div class="chart-loading">Нет данных за период</div>'; return; }
+      var mn = Math.min.apply(null, vals), mx = Math.max.apply(null, vals);
+      if (mx - mn < 0.5) { mn -= 0.5; mx += 0.5; }
+      var padv = (mx - mn) * 0.14;
+      mn -= padv; mx += padv;
+      function x(i) { return padL + iw * (values.length > 1 ? i / (values.length - 1) : 0.5); }
+      function y(v) { return padT + ih * (1 - (v - mn) / (mx - mn)); }
+
+      var parts = [];
+      [0.06, 0.38, 0.7, 0.94].forEach(function (g) {
+        var gy = (padT + ih * g).toFixed(1);
+        parts.push('<line class="gl" x1="' + padL + '" x2="' + (padL + iw) + '" y1="' + gy + '" y2="' + gy + '"/>');
+      });
+
+      function path(valsArr) {
+        var d = '', pen = false;
+        valsArr.forEach(function (v, i) {
+          if (v === null || v !== v) { pen = false; return; }
+          d += (pen ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(v).toFixed(1) + ' ';
+          pen = true;
+        });
+        return d;
+      }
+      // референсная серия — приглушённая, основная — инструментальный синий
+      if (values2) {
+        parts.push('<path d="' + path(values2) + '" fill="none" stroke="' + colors.muted + '" stroke-width="1.5"/>');
+      }
+      parts.push('<path d="' + path(values) + '" fill="none" stroke="' + colors.cool + '" stroke-width="2"/>');
+
+      // маркеры только на аннотированных точках: min/max текущего окна
+      var vmin = vals.length ? vals.reduce(function (a, b) { return b < a ? b : a; }) : 0;
+      var vmax = vals.length ? vals.reduce(function (a, b) { return b > a ? b : a; }) : 0;
+      var iMin = values.indexOf(vmin), iMax = values.indexOf(vmax);
+      parts.push('<circle cx="' + x(iMin).toFixed(1) + '" cy="' + y(vmin).toFixed(1) + '" r="4" fill="' + colors.line + '"/>');
+      parts.push('<circle cx="' + x(iMax).toFixed(1) + '" cy="' + y(vmax).toFixed(1) + '" r="4" fill="' + colors.cool + '"/>');
+      parts.push('<text class="t-ink" x="' + x(iMax).toFixed(1) + '" y="' + (y(vmax) - 9).toFixed(1) + '" text-anchor="middle">▲ ' + vmax + unit + '</text>');
+      parts.push('<text x="' + x(iMin).toFixed(1) + '" y="' + (y(vmin) + 17).toFixed(1) + '" text-anchor="middle">▼ ' + vmin + unit + '</text>');
+
+      // значение последней точки у правого края
+      var li = values.length - 1, lv = values[li];
+      if (lv !== null && lv === lv) {
+        parts.push('<text class="t-ink" x="' + (padL + iw + 6) + '" y="' + (y(lv) + 4).toFixed(1) + '">' + lv + unit + '</text>');
+      }
+
+      // подписи X: первая / середина / последняя
+      var xt = [0, Math.floor((values.length - 1) / 2), values.length - 1]
+        .filter(function (v, i, a) { return a.indexOf(v) === i; });
+      xt.forEach(function (i, k) {
+        var anchor = k === 0 ? 'start' : (k === xt.length - 1 ? 'end' : 'middle');
+        parts.push('<text x="' + x(i).toFixed(1) + '" y="' + (H - 8) + '" text-anchor="' + anchor + '">' + labels[i] + '</text>');
+      });
+
+      body.innerHTML = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="График">' + parts.join('') + '</svg>';
+    }
+
+    function redrawAll() {
+      Object.keys(cache).forEach(function (m) {
+        var body = box.querySelector('.chart-body[data-chart="' + m + '"]');
+        if (body) drawChart(body, m, cache[m]);
+      });
+    }
+    document.addEventListener('charts:redraw', redrawAll);
+    var rt; window.addEventListener('resize', function () {
+      clearTimeout(rt);
+      rt = setTimeout(function () { document.dispatchEvent(new Event('charts:redraw')); }, 150);
+    });
+
     if (refreshBtn) refreshBtn.addEventListener('click', refresh);
     if (updatedEl) updatedEl.textContent = 'обновлено в ' + timeNow();
     setInterval(tick, 1000);
     document.addEventListener('visibilitychange', function () {
       if (!document.hidden && Date.now() - lastRefresh > 30 * 1000) refresh();
     });
+    refresh();
   }
 
   /* ---------- Счётчики символов ---------- */

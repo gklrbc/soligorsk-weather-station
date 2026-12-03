@@ -1,12 +1,12 @@
 {% extends "base.html" %}
 {% block title %}Панель · Солигорск{% endblock %}
 
-{% macro tval(v) %}{% if v is none %}<span class="dash">—</span>{% else %}{{ '%.1f'|format(v) }}<span class="unit"> °C</span>{% endif %}{% endmacro %}
-{% macro cval(v) %}{% if v is none %}<span class="dash">—</span>{% else %}{{ v }}{% endif %}{% endmacro %}
+{% macro tval(v) %}{% if v is none %}<span class="dash">н/д</span>{% else %}{{ '%.1f'|format(v) }}<span class="unit"> °C</span>{% endif %}{% endmacro %}
+{% macro cval(v) %}{% if v is none %}<span class="dash">н/д</span>{% else %}{{ v }}{% endif %}{% endmacro %}
 {% macro trend(v, unit) %}
   {%- set cls = 'flat' if v is not defined or v is none or v == 0 else ('up' if v > 0 else 'down') -%}
   <div class="stat-value stat-trend {{ cls }}">
-    {%- if v is defined and v is not none %}{{ '%+.1f'|format(v) }}<span class="unit"> {{ unit }}</span>{% else %}<span class="dash">—</span>{% endif -%}
+    {%- if v is defined and v is not none %}{{ '%+.1f'|format(v) }}<span class="unit"> {{ unit }}</span>{% else %}<span class="dash">н/д</span>{% endif -%}
   </div>
 {% endmacro %}
 
@@ -24,8 +24,8 @@
     <p class="page-sub">Последний замер: <span class="mono">{{ last_ts }}</span>{% if not station_online %} · <span class="warn-text">станция не на связи</span>{% endif %}</p>
   </div>
   <div class="page-actions">
-    <a class="btn btn-ghost" href="/admin/export/csv" title="Выгрузка последних 7 дней"><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg>CSV · 7 дней</a>
-    <a class="btn btn-ghost" href="/admin/export/xlsx" title="Выгрузка последних 7 дней"><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg>XLSX · 7 дней</a>
+    <a class="btn btn-ghost" href="/admin/export/csv" title="Выгрузка последних 7 дней"><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg>CSV (7 дней)</a>
+    <a class="btn btn-ghost" href="/admin/export/xlsx" title="Выгрузка последних 7 дней"><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg>XLSX (7 дней)</a>
   </div>
 </div>
 
@@ -130,7 +130,7 @@
         </button>
       </form>
       {% endif %}
-      <span class="charts-updated" id="charts-updated">—</span>
+      <span class="charts-updated" id="charts-updated">ещё не обновлялось</span>
       <button type="button" class="btn btn-sm btn-ghost" id="charts-refresh" title="Обновить графики сейчас">
         <svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg>
         <span class="btn-label">Обновить · <span id="charts-countdown">60</span> с</span>
@@ -142,27 +142,27 @@
   <div class="charts-grid">
     <figure class="chart">
       <figcaption>24 часа</figcaption>
-      <img class="chart-img" data-mode="24h" src="/admin/chart/24h?v={{ bust }}{% if chart_demo %}&amp;demo=1{% endif %}" alt="График измерений за последние 24 часа">
+      <div class="chart-body" data-chart="24h"><div class="chart-loading">Загрузка…</div></div>
     </figure>
     <figure class="chart">
       <figcaption>Прогноз 24ч</figcaption>
-      <img class="chart-img" data-mode="forecast" src="/admin/chart/forecast?v={{ bust }}{% if chart_demo %}&amp;demo=1{% endif %}" alt="Прогноз температуры на следующие 24 часа (Open-Meteo)">
+      <div class="chart-body" data-chart="forecast"><div class="chart-loading">Загрузка…</div></div>
     </figure>
     <figure class="chart">
       <figcaption>7 дней</figcaption>
-      <img class="chart-img" data-mode="7d" src="/admin/chart/7d?v={{ bust }}{% if chart_demo %}&amp;demo=1{% endif %}" alt="График измерений за последние 7 дней">
+      <div class="chart-body" data-chart="7d"><div class="chart-loading">Загрузка…</div></div>
     </figure>
     <figure class="chart">
       <figcaption>30 дней</figcaption>
-      <img class="chart-img" data-mode="30d" src="/admin/chart/30d?v={{ bust }}{% if chart_demo %}&amp;demo=1{% endif %}" alt="График измерений за последние 30 дней">
+      <div class="chart-body" data-chart="30d"><div class="chart-loading">Загрузка…</div></div>
     </figure>
     <figure class="chart">
       <figcaption>Точка росы</figcaption>
-      <img class="chart-img" data-mode="dew" src="/admin/chart/dew?v={{ bust }}{% if chart_demo %}&amp;demo=1{% endif %}" alt="График точки росы">
+      <div class="chart-body" data-chart="dew"><div class="chart-loading">Загрузка…</div></div>
     </figure>
     <figure class="chart">
       <figcaption>Сверка с официальной</figcaption>
-      <img class="chart-img" data-mode="ref" src="/admin/chart/ref?v={{ bust }}{% if chart_demo %}&amp;demo=1{% endif %}" alt="Сравнение температуры станции с официальной (Open-Meteo)">
+      <div class="chart-body" data-chart="ref"><div class="chart-loading">Загрузка…</div></div>
     </figure>
   </div>
 </section>

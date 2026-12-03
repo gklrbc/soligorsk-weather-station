@@ -702,13 +702,13 @@ def system_uptime_seconds() -> float:
 
 def fmt_num(v) -> str:
     if v is None:
-        return "—"
+        return "н/д"
     try:
         fval = float(v)
         if math.isnan(fval):
-            return "—"
+            return "н/д"
     except (TypeError, ValueError):
-        return "—"
+        return "н/д"
     s = str(v)
     return s if '.' in s else f"{s}.0" if isinstance(v, float) else s
 
@@ -722,7 +722,7 @@ def _parse_db_ts(ts: str) -> Optional[datetime.datetime]:
 
 def _fmt_dt_local(ts) -> str:
     dt = _parse_db_ts(ts) if isinstance(ts, str) else None
-    return (dt + LOCAL_TZ_SHIFT).strftime('%d.%m.%Y %H:%M') if dt else '—'
+    return (dt + LOCAL_TZ_SHIFT).strftime('%d.%m.%Y %H:%M') if dt else 'н/д'
 
 
 def _local_now() -> datetime.datetime:
@@ -1331,7 +1331,7 @@ async def weather_now_text() -> Optional[str]:
         wind_str = ""
         if cur.get('wind_ms') is not None:
             wind_str = (f"💨 Ветер: {cur['wind_ms']} м/с, "
-                        f"{cur.get('wind_dir', '—')}\n")
+                        f"{cur.get('wind_dir', 'н/д')}\n")
         precip_str = ""
         if cur.get('precip') is not None:
             precip_str = f"🌧 Осадки за час: {cur['precip']} мм\n"
@@ -1342,8 +1342,8 @@ async def weather_now_text() -> Optional[str]:
                 f"☁️ Давление: {fmt_num(cur.get('pressure_mm'))} мм\n"
                 f"{wind_str}"
                 f"{precip_str}"
-                f"📜 {cur.get('weather', '—')}\n"
-                f"⏱ Наблюдение: {cur.get('obs_local', '—')} (местн.)")
+                f"📜 {cur.get('weather', 'н/д')}\n"
+                f"⏱ Наблюдение: {cur.get('obs_local', 'н/д')} (местн.)")
 
     res = await execute_query(
         "SELECT temp, hum, pres FROM weather_data ORDER BY id DESC LIMIT 1", fetch_one=True)
@@ -2692,12 +2692,12 @@ def _station_state() -> Tuple[bool, str]:
         r = _db_query_sync("SELECT MAX(timestamp) FROM weather_data", fetch_one=True)
         last = _parse_db_ts(r[0]) if r and r[0] else None
         if not last:
-            return False, "—"
+            return False, "н/д"
         age_s = max(0.0, (datetime.datetime.utcnow() - last).total_seconds())
         age = "только что" if age_s < 90 else human_dh(age_s)
         return age_s <= SILENCE_LIMIT_MIN * 60, age
     except Exception:
-        return False, "—"
+        return False, "н/д"
 
 
 def _common_ctx(active: str) -> dict:
@@ -2740,8 +2740,8 @@ def admin_index():
     demo = request.args.get('demo') == '1'
     ctx = _common_ctx('dashboard')
     row = _db_query_sync(
-        f"SELECT COUNT(*), IFNULL(datetime(MAX(timestamp), '{TIMEZONE_OFFSET}'), '—') "
-        f"FROM weather_data", fetch_one=True) or (0, '—')
+        f"SELECT COUNT(*), IFNULL(datetime(MAX(timestamp), '{TIMEZONE_OFFSET}'), 'н/д') "
+        f"FROM weather_data", fetch_one=True) or (0, 'н/д')
     s24h = _db_query_sync(
         "SELECT COUNT(*) FROM weather_data WHERE timestamp > datetime('now', '-1 day')",
         fetch_one=True)
@@ -2800,7 +2800,7 @@ def admin_index():
     source_om = request.args.get('source') == 'om'
     ctx.update(
         total=row[0] or 0,
-        last_ts=row[1] or '—',
+        last_ts=row[1] or 'н/д',
         sensor_24h=(s24h[0] if s24h else 0),
         users_blocked=(blocked[0] if blocked else 0),
         active_1h=(active_1h[0] if active_1h else 0),
@@ -2839,7 +2839,7 @@ def admin_users():
         "FROM users ORDER BY user_id",
         fetch=True) or []
     users = [{'uid': r[0],
-              'act': (r[1][:16] if r[1] else '—'),
+              'act': (r[1][:16] if r[1] else 'н/д'),
               'blocked': 1 if r[2] else 0,
               'name': r[3],
               'username': r[4]} for r in rows]
@@ -2872,7 +2872,7 @@ def _activity_snapshot() -> dict:
         out.append({'uid': uid,
                     'name': r[1] or None,
                     'username': r[2] or None,
-                    'act': (r[3][:16] if r[3] else '—'),
+                    'act': (r[3][:16] if r[3] else 'н/д'),
                     'blocked': 1 if r[4] else 0,
                     'times': timeline.get(uid, [])})
     snap = {'ok': True, 'users': out,
@@ -2987,7 +2987,7 @@ def admin_data():
     records = []
     for r in rows:
         dt = _parse_db_ts(r[4])
-        ts_local = (dt + LOCAL_TZ_SHIFT).strftime('%Y-%m-%d %H:%M:%S') if dt else '—'
+        ts_local = (dt + LOCAL_TZ_SHIFT).strftime('%Y-%m-%d %H:%M:%S') if dt else 'н/д'
         # брак — записи ПОСЛЕ метки отказа старого датчика (как в TestV3)
         bad = bool(r[4]) and r[4] >= BAD_DATA_FROM
         records.append({'id': r[0], 't': r[1], 'h': r[2],
@@ -3145,6 +3145,54 @@ def admin_chart(mode: str):
     return resp
 
 
+@app.route('/admin/chart/data/<mode>')
+def admin_chart_data(mode):
+    """JSON-ряды для клиентских графиков: рисование на устройстве юзера,
+    малина отдаёт только данные (без matplotlib в пути веб-админки)."""
+    if not _web_authed():
+        return Response('{"ok":false,"error":"forbidden"}', mimetype='application/json', status=403)
+    m = {'24h': 'daily', '7d': 'weekly', '30d': 'monthly', 'dew': 'dew',
+         'forecast': 'forecast', 'ref': 'ref'}.get(mode)
+    if not m:
+        return Response('{"ok":false,"error":"not found"}', mimetype='application/json', status=404)
+    demo = request.args.get('demo') == '1'
+    if 'source' in request.args:
+        source_om = request.args.get('source') == 'om'
+    else:
+        source_om = get_data_source() == 'om'
+    try:
+        if m == 'ref':
+            if demo or TEST_MODE:
+                rows = get_test_chart_data('ref')
+            else:
+                ours = _db_query_sync(
+                    f"""SELECT strftime('%Y-%m-%d %H:00:00', datetime(timestamp, '{TIMEZONE_OFFSET}')) AS h,
+                               AVG(temp) FROM weather_data
+                        WHERE timestamp > datetime('now', '-7 days') AND temp IS NOT NULL
+                        GROUP BY h ORDER BY h""", fetch=True) or []
+                refs = _db_query_sync(
+                    f"""SELECT strftime('%Y-%m-%d %H:00:00', datetime(ts, '{TIMEZONE_OFFSET}')) AS h, ref
+                        FROM ref_checks
+                        WHERE ts <= datetime('now') ORDER BY h""", fetch=True) or []
+                od = {r[0]: r[1] for r in ours}
+                rd = {r[0]: r[1] for r in refs}
+                rows = [(f"{k[8:10]}.{k[5:7]} {k[11:13]}ч", od.get(k), rd.get(k))
+                        for k in sorted(set(od) | set(rd))]
+        elif demo or TEST_MODE:
+            rows = get_test_chart_data(m)
+        elif source_om or m == 'forecast':
+            rows = _om_chart_rows_sync(m)   # прогноз всегда по Open-Meteo
+        else:
+            rows = _chart_rows_sync(m)
+        src = 'demo' if (demo or TEST_MODE) else ('om' if (source_om or m == 'forecast') else 'station')
+        payload = {"ok": True, "mode": m, "source": src,
+                   "rows": [list(r) for r in rows]}
+        return Response(json.dumps(payload), mimetype='application/json')
+    except Exception as e:
+        logger.error(f"chart data [{mode}]: {e}")
+        return Response('{"ok":false,"error":"server"}', mimetype='application/json', status=500)
+
+
 _openmeteo_cur: dict = {'ts': 0.0, 'data': None}
 
 
@@ -3164,7 +3212,7 @@ def _openmeteo_current_sync() -> Optional[dict]:
     press_hpa = cur.get('surface_pressure')
     wind_deg = cur.get('wind_direction_10m')
     wind_idx = int(((wind_deg % 360) + 22.5) // 45) % 8 if wind_deg is not None else None
-    obs = '—'
+    obs = 'н/д'
     if cur.get('time'):
         try:
             dt = datetime.datetime.strptime(cur['time'], '%Y-%m-%dT%H:%M')
@@ -3181,8 +3229,8 @@ def _openmeteo_current_sync() -> Optional[dict]:
         'precip': cur.get('precipitation'),
         'cloud': cur.get('cloud_cover'),
         'wind_ms': cur.get('wind_speed_10m'),
-        'wind_dir': WIND_DIRS[wind_idx] if wind_idx is not None else '—',
-        'weather': WMO_TEXT.get(cur.get('weather_code'), '—'),
+        'wind_dir': WIND_DIRS[wind_idx] if wind_idx is not None else 'н/д',
+        'weather': WMO_TEXT.get(cur.get('weather_code'), 'н/д'),
     }
 
 

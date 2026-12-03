@@ -5,7 +5,7 @@
 <div class="page-head">
   <div>
     <h1>Пользователи</h1>
-    <p class="page-sub">Всего: {{ users|length }} · заблокировано: {{ blocked_n }} · имя появляется после первого сообщения боту</p>
+    <p class="page-sub">Всего: {{ users|length }}, заблокировано: {{ blocked_n }}; имя появляется после первого сообщения боту</p>
   </div>
 </div>
 
@@ -60,10 +60,10 @@
             <span class="avatar" aria-hidden="true">{{ (u.name[:1]|upper) if u.name else '#' }}</span>
             <span class="user-meta">
               <span class="user-name">{{ u.name if u.name else 'Без имени' }}</span>
-              <span class="user-tag mono">{% if u.username %}<a href="https://t.me/{{ u.username }}" target="_blank" rel="noopener">@{{ u.username }}</a>{% else %}—{% endif %} · ID {{ u.uid }}</span>
+              <span class="user-tag mono">{% if u.username %}<a href="https://t.me/{{ u.username }}" target="_blank" rel="noopener">@{{ u.username }}</a>{% endif %}ID {{ u.uid }}</span>
             </span>
           </td>
-          <td class="mono{% if u.act == '—' %} dash{% endif %}">{{ u.act }}</td>
+          <td class="mono{% if u.act == 'н/д' %} dash{% endif %}">{{ u.act }}</td>
           <td>{% if u.blocked %}<span class="badge badge-danger">заблокирован</span>{% else %}<span class="badge badge-ok">активен</span>{% endif %}</td>
           <td class="td-actions no-filter">
             <button type="button" class="btn btn-sm btn-icon btn-ghost" data-copy="{{ u.uid }}" title="Скопировать ID {{ u.uid }}" aria-label="Скопировать ID">
@@ -91,7 +91,7 @@
         {% else %}
         <tr class="empty-row"><td colspan="4">Пользователей пока нет.</td></tr>
         {% endfor %}
-        <tr class="filter-empty" hidden><td colspan="4" class="empty-cell">Ничего не найдено — измените поиск или фильтр.</td></tr>
+        <tr class="filter-empty" hidden><td colspan="4" class="empty-cell">Ничего не найдено: измените поиск или фильтр.</td></tr>
       </tbody>
     </table>
   </div>
