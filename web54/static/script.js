@@ -417,22 +417,23 @@
       var P = palette();
       var labels = [], values = [], values2 = null, unit = '°C';
 
+      function r1(v) { return Math.round(v * 10) / 10; }
       if (realMode === 'ref') {
         rows.forEach(function (r) {
           labels.push(r[0]);
-          values.push(r[1]);
+          values.push(r[1] === null ? null : r1(r[1]));
           values2 = values2 || [];
-          values2.push(r[2]);
+          values2.push(r[2] === null ? null : r1(r[2]));
         });
       } else if (realMode === 'weekly' || realMode === 'monthly') {
-        rows.forEach(function (r) { labels.push(r[0]); values.push(r[1]); });
-        if (realMode === 'weekly') { values2 = rows.map(function (r) { return r[2]; }); }
+        rows.forEach(function (r) { labels.push(r[0]); values.push(r[1] === null ? null : r1(r[1])); });
+        if (realMode === 'weekly') { values2 = rows.map(function (r) { return r[2] === null ? null : r1(r[2]); }); }
       } else if (realMode === 'dew') {
-        rows.forEach(function (r) { labels.push(r[0]); values.push(r[1]); });
+        rows.forEach(function (r) { labels.push(r[0]); values.push(r[1] === null ? null : r1(r[1])); });
       } else { // daily, pres24, forecast: [d, h, value, ts?]
         rows.forEach(function (r, i) {
           labels.push(r[4] ? localLabel(r[4]) : (r[0] + ' ' + r[1]));
-          values.push(r[2]);
+          values.push(r[2] === null ? null : r1(r[2]));
         });
         if (realMode === 'pres24') unit = ' мм';
       }
@@ -447,8 +448,7 @@
         ref: P.ref,
         grid: P.grid,
         ink: P.ink,
-        muted: P.muted,
-        fill: 'rgba(213, 72, 31, .12)'
+        muted: P.muted
       };
 
       var W = Math.max(body.clientWidth || 320, 260), H = 210;
@@ -482,7 +482,11 @@
         });
         return d;
       }
-      // мягкая заливка под основной линией
+      // мягкий градиент под линией: цвет линии 16% -> прозрачный (без «грязи» на тёмном)
+      var gradId = 'grad-' + mode;
+      parts.push('<defs><linearGradient id="' + gradId + '" x1="0" y1="0" x2="0" y2="1">' +
+        '<stop offset="0" stop-color="' + colors.line + '" stop-opacity="0.16"/>' +
+        '<stop offset="1" stop-color="' + colors.line + '" stop-opacity="0"/></linearGradient></defs>');
       if (realMode !== 'ref' && realMode !== 'pres24') {
         var area = path(values);
         var firstX = values.findIndex(function (v) { return v !== null && v === v; });
@@ -490,7 +494,7 @@
         for (var q = values.length - 1; q >= 0; q--) { if (values[q] !== null && values[q] === values[q]) { lastIdx = q; break; } }
         if (firstX !== -1 && lastIdx > firstX) {
           area += 'L' + x(lastIdx).toFixed(1) + ' ' + (padT + ih).toFixed(1) + ' L' + x(firstX).toFixed(1) + ' ' + (padT + ih).toFixed(1) + ' Z';
-          parts.push('<path d="' + area + '" fill="' + colors.fill + '" stroke="none"/>');
+          parts.push('<path d="' + area + '" fill="url(#' + gradId + ')" stroke="none"/>');
         }
       }
 
@@ -504,12 +508,13 @@
       var iMin = values.indexOf(vmin), iMax = values.indexOf(vmax);
       parts.push('<circle cx="' + x(iMin).toFixed(1) + '" cy="' + y(vmin).toFixed(1) + '" r="4" fill="' + colors.ink + '"/>');
       parts.push('<circle cx="' + x(iMax).toFixed(1) + '" cy="' + y(vmax).toFixed(1) + '" r="4" fill="' + colors.line + '"/>');
-      parts.push('<text class="t-ink" x="' + Math.min(x(iMax) + 8, padL + iw - 4).toFixed(1) + '" y="' + (y(vmax) - 10).toFixed(1) + '">▲ ' + vmax + unit + '</text>');
-      parts.push('<text x="' + Math.min(x(iMin) + 8, padL + iw - 4).toFixed(1) + '" y="' + (y(vmin) + 18).toFixed(1) + '">▼ ' + vmin + unit + '</text>');
+      parts.push('<text class="t-ink" x="' + Math.min(x(iMax) + 8, padL + iw - 4).toFixed(1) + '" y="' + (y(vmax) - 10).toFixed(1) + '">▲ ' + vmax.toFixed(1) + unit + '</text>');
+      parts.push('<text x="' + Math.min(x(iMin) + 8, padL + iw - 4).toFixed(1) + '" y="' + (y(vmin) + 18).toFixed(1) + '">▼ ' + vmin.toFixed(1) + unit + '</text>');
 
       var li = values.length - 1, lv = values[li];
-      if (lv !== null && lv === lv) {
-        parts.push('<text class="t-ink" x="' + (padL + iw + 6) + '" y="' + (y(lv) + 4).toFixed(1) + '">' + lv + unit + '</text>');
+      // подпись последней точки — если она не дублирует min/max рядом
+      if (lv !== null && lv === lv && li !== iMax && li !== iMin) {
+        parts.push('<text class="t-ink" x="' + (padL + iw + 6) + '" y="' + (y(lv) + 4).toFixed(1) + '">' + lv.toFixed(1) + unit + '</text>');
       }
 
       var xt = [0, Math.floor((values.length - 1) / 2), values.length - 1]
