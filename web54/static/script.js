@@ -385,8 +385,9 @@
             cache[mode] = payload;
             drawChart(body, mode, payload);
           })
-          .catch(function () {
-            body.innerHTML = '<div class="chart-loading">Не удалось загрузить данные</div>';
+          .catch(function (err) {
+            var why = (err && err.message) ? err.message : 'ошибка';
+            body.innerHTML = '<div class="chart-loading">Не удалось загрузить данные (' + why + ')</div>';
           });
       });
       nextRefresh = bust + PERIOD_SEC * 1000;
