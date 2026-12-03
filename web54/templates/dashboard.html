@@ -142,27 +142,27 @@
   <div class="charts-grid">
     <figure class="chart">
       <figcaption>24 часа</figcaption>
-      <div class="chart-body" data-chart="24h"><div class="chart-loading">Загрузка…</div></div>
+      <img class="chart-img" data-mode="24h" src="/admin/chart/24h?v={{ bust }}{% if chart_demo %}&amp;demo=1{% endif %}" alt="График измерений за последние 24 часа">
     </figure>
     <figure class="chart">
       <figcaption>Прогноз 24ч</figcaption>
-      <div class="chart-body" data-chart="forecast"><div class="chart-loading">Загрузка…</div></div>
+      <img class="chart-img" data-mode="forecast" src="/admin/chart/forecast?v={{ bust }}{% if chart_demo %}&amp;demo=1{% endif %}" alt="Прогноз температуры на следующие 24 часа (Open-Meteo)">
     </figure>
     <figure class="chart">
       <figcaption>7 дней</figcaption>
-      <div class="chart-body" data-chart="7d"><div class="chart-loading">Загрузка…</div></div>
+      <img class="chart-img" data-mode="7d" src="/admin/chart/7d?v={{ bust }}{% if chart_demo %}&amp;demo=1{% endif %}" alt="График измерений за последние 7 дней">
     </figure>
     <figure class="chart">
       <figcaption>30 дней</figcaption>
-      <div class="chart-body" data-chart="30d"><div class="chart-loading">Загрузка…</div></div>
+      <img class="chart-img" data-mode="30d" src="/admin/chart/30d?v={{ bust }}{% if chart_demo %}&amp;demo=1{% endif %}" alt="График измерений за последние 30 дней">
     </figure>
     <figure class="chart">
       <figcaption>Точка росы</figcaption>
-      <div class="chart-body" data-chart="dew"><div class="chart-loading">Загрузка…</div></div>
+      <img class="chart-img" data-mode="dew" src="/admin/chart/dew?v={{ bust }}{% if chart_demo %}&amp;demo=1{% endif %}" alt="График точки росы">
     </figure>
     <figure class="chart">
       <figcaption>Сверка с официальной</figcaption>
-      <div class="chart-body" data-chart="ref"><div class="chart-loading">Загрузка…</div></div>
+      <img class="chart-img" data-mode="ref" src="/admin/chart/ref?v={{ bust }}{% if chart_demo %}&amp;demo=1{% endif %}" alt="Сравнение температуры станции с официальной (Open-Meteo)">
     </figure>
   </div>
 </section>
