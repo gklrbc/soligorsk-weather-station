@@ -1,9 +1,9 @@
 /* ============================================================
    Фон сайта: 3D-облако точек из реальных замеров станции.
-   Vantage — «the thing itself, rendered as measured points»:
-   каждая точка = замер, цвет по высоте (значению), sweep-плоскость
-   периодически освещает поле, lime — текущее показание.
-   Рендер на устройстве юзера, canvas 2d, без зависимостей.
+   Vantage-приём в палитре Organic Biophilic: каждая точка = замер,
+   цвет по значению, sweep-«луч» золотом проходит по полю,
+   lime-зелёный пульс — текущее показание.
+   Рендер на устройстве юзера: canvas 2d, без зависимостей.
    ============================================================ */
 (function () {
   'use strict';
@@ -13,8 +13,7 @@
   var ctx = canvas.getContext('2d');
   var dpr = Math.min(window.devicePixelRatio || 1, 2);
   var W = 0, H = 0;
-  var pts = [];              // точки облака
-  var meta = { temp: null }; // текущее показание для callout (не используется тут)
+  var pts = [];
   var rotY = 0, tiltX = -0.22, tiltTarget = -0.22;
   var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   var running = true;
@@ -24,37 +23,49 @@
   function cssVar(n) {
     return getComputedStyle(document.documentElement).getPropertyValue(n).trim();
   }
-  function paletteRefresh() {
-    function rgb(v) {
-      // oklch(...) из токенов парсим грубо: L, C, H -> приближение в sRGB
-      var m = v.match(/oklch\(([\d.]+)%\s+([\d.]+)\s+([\d.]+)\)/);
-      if (!m) return [128, 128, 128];
-      var L = parseFloat(m[1]) / 100, C = parseFloat(m[2]), Hdeg = parseFloat(m[3]);
-      // oklch -> oklab
-      var h = Hdeg * Math.PI / 180;
-      var a = C * Math.cos(h), b = C * Math.sin(h);
-      var l_ = L + 0.3963377774 * a + 0.2158037573 * b;
-      var m_ = L - 0.1055613458 * a - 0.0638541728 * b;
-      var s_ = L - 0.0894841775 * a - 1.2914855480 * b;
-      l_ = l_ * l_ * l_; m_ = m_ * m_ * m_; s_ = s_ * s_ * s_;
-      var rr = 4.0767416621 * l_ - 3.3077115913 * m_ + 0.2309699292 * s_;
-      var gg = -1.2684380046 * l_ + 2.6097574011 * m_ - 0.3413193965 * s_;
-      var bb = -0.0041960863 * l_ - 0.7034186147 * m_ + 1.7076147010 * s_;
-      function gamma(u) {
-        u = Math.min(1, Math.max(0, u));
-        return u >= 0.0031308 ? 1.055 * Math.pow(u, 1 / 2.4) - 0.055 : 12.92 * u;
+
+  /* парсер цвета: hex (#rrggbb) или oklch(L% C H) -> [r, g, b] */
+  function rgb(v) {
+    if (!v) return [128, 128, 128];
+    v = v.trim();
+    if (v[0] === '#' && (v.length === 7 || v.length === 4)) {
+      if (v.length === 4) {
+        return [parseInt(v[1] + v[1], 16), parseInt(v[2] + v[2], 16), parseInt(v[3] + v[3], 16)];
       }
-      return [
-        Math.round(gamma(rr) * 255),
-        Math.round(gamma(gg) * 255),
-        Math.round(gamma(bb) * 255)
-      ];
+      return [parseInt(v.slice(1, 3), 16), parseInt(v.slice(3, 5), 16), parseInt(v.slice(5, 7), 16)];
     }
+    var m = v.match(/oklch\(([\d.]+)%?\s+([\d.]+)\s+([\d.]+)\)/);
+    if (!m) return [128, 128, 128];
+    var L = parseFloat(m[1]);
+    if (L > 1) L = L / 100;
+    var C = parseFloat(m[2]), Hdeg = parseFloat(m[3]);
+    var h = Hdeg * Math.PI / 180;
+    var a = C * Math.cos(h), b = C * Math.sin(h);
+    var l_ = L + 0.3963377774 * a + 0.2158037573 * b;
+    var m_ = L - 0.1055613458 * a - 0.0638541728 * b;
+    var s_ = L - 0.0894841775 * a - 1.2914855480 * b;
+    l_ = l_ * l_ * l_; m_ = m_ * m_ * m_; s_ = s_ * s_ * s_;
+    var rr = 4.0767416621 * l_ - 3.3077115913 * m_ + 0.2309699292 * s_;
+    var gg = -1.2684380046 * l_ + 2.6097574011 * m_ - 0.3413193965 * s_;
+    var bb = -0.0041960863 * l_ - 0.7034186147 * m_ + 1.7076147010 * s_;
+    function gamma(u) {
+      u = Math.min(1, Math.max(0, u));
+      return u >= 0.0031308 ? 1.055 * Math.pow(u, 1 / 2.4) - 0.055 : 12.92 * u;
+    }
+    return [
+      Math.round(gamma(rr) * 255),
+      Math.round(gamma(gg) * 255),
+      Math.round(gamma(bb) * 255)
+    ];
+  }
+
+  function paletteRefresh() {
     palette = {
-      lo: rgb(cssVar('--point-lo') || 'oklch(42% 0.04 245)'),
-      mid: rgb(cssVar('--point-mid') || 'oklch(70% 0.04 232)'),
-      hi: rgb(cssVar('--point-hi') || 'oklch(96% 0.02 215)'),
-      lime: rgb(cssVar('--color-accent') || 'oklch(89% 0.19 126)')
+      lo: rgb(cssVar('--point-lo')),
+      mid: rgb(cssVar('--point-mid')),
+      hi: rgb(cssVar('--point-hi')),
+      sweep: rgb(cssVar('--sweep')),
+      live: rgb(cssVar('--primary'))
     };
   }
 
@@ -86,14 +97,14 @@
         pts = [];
         var rows = 5;
         d.points.forEach(function (p, i) {
-          var v = (p[1] - mn) / span;                 // нормализация 0..1
+          var v = (p[1] - mn) / span;
           for (var r = 0; r < rows; r++) {
             pts.push({
               x: (i / (d.points.length - 1) - 0.5) * 2.4,
               y: (v - 0.5) * 1.15,
               z: (r / (rows - 1) - 0.5) * 1.3,
               v: v,
-              j: (Math.random() - 0.5) * 0.05,        // инструментальный разброс точки
+              j: (Math.random() - 0.5) * 0.05,
               tw: Math.random() * Math.PI * 2
             });
           }
@@ -103,7 +114,6 @@
       .catch(function () { buildIdle(); });
   }
 
-  /* Нет данных — редкое тихое поле, чтобы фон не был пустым */
   function buildIdle() {
     paletteRefresh();
     pts = [];
@@ -124,7 +134,7 @@
     ctx.clearRect(0, 0, W, H);
     var cx = W / 2, cy = H * 0.46;
     var scale = Math.min(W, H) * 0.34;
-    var sweepX = ((now / 7000) % 1.3 - 0.15) * W;   // плоскость проходит слева направо
+    var sweepX = ((now / 7000) % 1.3 - 0.15) * W;
     var cos = Math.cos(rotY), sin = Math.sin(rotY);
     var list = [];
     for (var i = 0; i < pts.length; i++) {
@@ -132,11 +142,10 @@
       var rx = p.x * cos - p.z * sin;
       var rz = p.x * sin + p.z * cos;
       var persp = 2.6 / (2.6 + rz + 1.3);
-      var tilt = tiltX;
       var sx = cx + rx * persp * scale;
-      var sy = cy + (p.y + p.j) * persp * scale * 0.9 + tilt * rx * scale * 0.35;
+      var sy = cy + (p.y + p.j) * persp * scale * 0.9 + tiltX * rx * scale * 0.35;
       if (sx < -40 || sx > W + 40 || sy < -40 || sy > H + 40) continue;
-      list.push({ sx: sx, sy: sy, persp: persp, v: p.v, rz: rz, tw: p.tw });
+      list.push({ sx: sx, sy: sy, persp: persp, v: p.v, tw: p.tw });
     }
     list.sort(function (a, b) { return a.persp - b.persp; });
     for (var k = 0; k < list.length; k++) {
@@ -144,27 +153,27 @@
       var t = q.v;
       var col = t < 0.5 ? mix(palette.lo, palette.mid, t / 0.5) : mix(palette.mid, palette.hi, (t - 0.5) / 0.5);
       var boost = Math.exp(-Math.pow(q.sx - sweepX, 2) / (2 * 70 * 70));
-      if (boost > 0.02) col = mix(col, palette.hi, Math.min(1, boost));
-      var a = (0.25 + 0.55 * q.persp) * (0.8 + 0.2 * Math.sin(now / 900 + q.tw));
-      var r = (0.8 + 1.5 * q.persp) * (1 + boost * 1.4);
+      if (boost > 0.02) col = mix(col, palette.sweep, Math.min(1, boost));
+      var a = (0.3 + 0.5 * q.persp) * (0.85 + 0.15 * Math.sin(now / 900 + q.tw));
+      var r = (0.8 + 1.4 * q.persp) * (1 + boost * 1.2);
       ctx.fillStyle = 'rgba(' + col[0] + ',' + col[1] + ',' + col[2] + ',' + a.toFixed(2) + ')';
       ctx.beginPath();
       ctx.arc(q.sx, q.sy, r, 0, 6.2832);
       ctx.fill();
     }
     if (hasData && !reduced) {
-      // текущее показание — lime: «найдено, живое»
-      var last = pts[pts.length - pts.length % 1 - 1] || null;
+      var last = pts[pts.length - 1];
       if (last) {
         var rx2 = last.x * cos - last.z * sin;
         var rz2 = last.x * sin + last.z * cos;
         var pp = 2.6 / (2.6 + rz2 + 1.3);
-        var lx = cx + rx2 * pp * scale, ly = cy + last.y * pp * scale * 0.9 + tilt * rx2 * scale * 0.35;
-        ctx.fillStyle = 'rgba(' + palette.lime[0] + ',' + palette.lime[1] + ',' + palette.lime[2] + ',0.95)';
+        var lx = cx + rx2 * pp * scale, ly = cy + last.y * pp * scale * 0.9 + tiltX * rx2 * scale * 0.35;
+        var L = palette.live;
+        ctx.fillStyle = 'rgba(' + L[0] + ',' + L[1] + ',' + L[2] + ',0.95)';
         ctx.beginPath();
         ctx.arc(lx, ly, 2.6, 0, 6.2832);
         ctx.fill();
-        ctx.strokeStyle = 'rgba(' + palette.lime[0] + ',' + palette.lime[1] + ',' + palette.lime[2] + ',0.35)';
+        ctx.strokeStyle = 'rgba(' + L[0] + ',' + L[1] + ',' + L[2] + ',0.35)';
         ctx.beginPath();
         ctx.arc(lx, ly, 6 + Math.sin(now / 500) * 1.5, 0, 6.2832);
         ctx.stroke();
@@ -174,7 +183,7 @@
 
   function frame(now) {
     if (!running) return;
-    if (!reduced) rotY = (now / 120000) * Math.PI * 2;   // оборот за две минуты
+    if (!reduced) rotY = (now / 120000) * Math.PI * 2;
     tiltX += (tiltTarget - tiltX) * 0.04;
     draw(now);
     requestAnimationFrame(frame);
@@ -195,5 +204,5 @@
   buildIdle();
   requestAnimationFrame(frame);
   loadData();
-  setInterval(loadData, 10 * 60 * 1000);   // данные облака — раз в 10 минут
+  setInterval(loadData, 10 * 60 * 1000);
 })();
