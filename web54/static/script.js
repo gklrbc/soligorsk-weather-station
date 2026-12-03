@@ -8,15 +8,15 @@
   var rootEl = document.documentElement;
   var THEME_KEY = 'soligorsk-theme';
 
-  /* ---------- Тема (Console: graphite по умолчанию, paper — световой диал) ---------- */
+  /* ---------- Тема (Vantage: steel по умолчанию, sodium — натриевый диал) ---------- */
   function storedTheme() {
     try {
       var v = localStorage.getItem(THEME_KEY);
-      return (v === 'light' || v === 'graphite') ? v : null;
+      return (v === 'sodium' || v === 'steel') ? v : null;
     } catch (e) { return null; }
   }
-  var theme = storedTheme() || 'graphite';
-  if (theme === 'paper') rootEl.setAttribute('data-theme', 'light');
+  var theme = storedTheme() || 'steel';
+  if (theme === 'sodium') rootEl.setAttribute('data-theme', 'sodium');
 
   function onReady(fn) {
     if (document.readyState === 'loading') {
@@ -43,10 +43,10 @@
     var btn = document.getElementById('theme-toggle');
     if (!btn) return;
     btn.addEventListener('click', function () {
-      var light = rootEl.getAttribute('data-theme') === 'light';
-      if (light) { rootEl.removeAttribute('data-theme'); }
-      else { rootEl.setAttribute('data-theme', 'light'); }
-      try { localStorage.setItem(THEME_KEY, light ? 'graphite' : 'paper'); } catch (e) {}
+      var sodium = rootEl.getAttribute('data-theme') === 'sodium';
+      if (sodium) { rootEl.removeAttribute('data-theme'); }
+      else { rootEl.setAttribute('data-theme', 'sodium'); }
+      try { localStorage.setItem(THEME_KEY, sodium ? 'steel' : 'sodium'); } catch (e) {}
       document.dispatchEvent(new Event('charts:redraw'));
     });
   }

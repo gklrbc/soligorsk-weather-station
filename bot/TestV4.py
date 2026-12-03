@@ -3193,6 +3193,34 @@ def admin_chart_data(mode):
         return Response('{"ok":false,"error":"server"}', mimetype='application/json', status=500)
 
 
+@app.route('/admin/pointcloud')
+def admin_pointcloud():
+    """Точки для фонового облака: почасовые температуры за 5 суток.
+    Станция -> ref_checks (прогноз) -> пусто. Никаких личных данных."""
+    try:
+        pts = []
+        rows = _db_query_sync(
+            f"""SELECT strftime('%d.%m %H:00', datetime(timestamp, '{TIMEZONE_OFFSET}')) AS l,
+                       ROUND(AVG(temp), 1)
+                FROM weather_data
+                WHERE timestamp > datetime('now', '-5 days') AND temp IS NOT NULL
+                GROUP BY l, strftime('%Y%m%d%H', datetime(timestamp, '{TIMEZONE_OFFSET}'))
+                ORDER BY MIN(timestamp)""", fetch=True) or []
+        for r in rows:
+            if r[1] is not None:
+                pts.append([r[0], r[1]])
+        if len(pts) < 6:
+            rows = _db_query_sync(
+                f"""SELECT strftime('%d.%m %H:00', datetime(ts, '{TIMEZONE_OFFSET}')) AS l, ref
+                    FROM ref_checks
+                    WHERE ts > datetime('now', '-5 days') AND ts <= datetime('now', '+2 days')
+                      AND ref IS NOT NULL ORDER BY ts""", fetch=True) or []
+            pts = [[r[0], r[1]] for r in rows]
+        return Response(json.dumps({"ok": True, "points": pts}), mimetype='application/json')
+    except Exception:
+        return Response('{"ok": true, "points": []}', mimetype='application/json')
+
+
 _openmeteo_cur: dict = {'ts': 0.0, 'data': None}
 
 

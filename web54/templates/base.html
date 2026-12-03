@@ -14,6 +14,8 @@
   <script src="{{ url_for('static', filename='script.js') }}"></script>
 </head>
 <body>
+<canvas id="bg-cloud" aria-hidden="true"></canvas>
+<script src="{{ url_for('static', filename='bg-cloud.js') }}" defer></script>
 <svg xmlns="http://www.w3.org/2000/svg" class="sprite" aria-hidden="true" focusable="false">
   <symbol id="i-logo" viewBox="0 0 24 24"><path d="M10 13.6V5a2.5 2.5 0 0 1 5 0v8.6a4.5 4.5 0 1 1-5 0z"/><path d="M12.5 8v8.2"/><circle cx="12.5" cy="17.5" r="1.7" fill="currentColor" stroke="none"/></symbol>
   <symbol id="i-dash" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7.2" height="7.2" rx="1"/><rect x="13.3" y="3.5" width="7.2" height="7.2" rx="1"/><rect x="3.5" y="13.3" width="7.2" height="7.2" rx="1"/><rect x="13.3" y="13.3" width="7.2" height="7.2" rx="1"/></symbol>
